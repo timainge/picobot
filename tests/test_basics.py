@@ -1,11 +1,6 @@
 """Basic smoke tests for picobot."""
 
-import importlib
-from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock
-
-import pytest
-
+from unittest.mock import MagicMock
 
 # ---------------------------------------------------------------------------
 # Import smoke tests
@@ -43,8 +38,8 @@ def test_import_session():
 
 
 def test_import_config():
-    from picobot.config.schema import Config  # noqa: F401
     from picobot.config.loader import load_config  # noqa: F401
+    from picobot.config.schema import Config  # noqa: F401
 
 
 # ---------------------------------------------------------------------------
@@ -93,8 +88,8 @@ def test_config_camel_case_roundtrip():
 
 
 def test_tool_registry():
-    from picobot.agent.tools.registry import ToolRegistry
     from picobot.agent.tools.base import Tool
+    from picobot.agent.tools.registry import ToolRegistry
 
     class DummyTool(Tool):
         @property
@@ -233,3 +228,113 @@ def test_build_messages(tmp_path):
     assert messages[0]["role"] == "system"
     assert messages[-1]["role"] == "user"
     assert messages[-1]["content"] == "Hello!"
+
+
+# ---------------------------------------------------------------------------
+# Cron tests
+# ---------------------------------------------------------------------------
+
+
+def test_import_cron():
+    from picobot.cron.service import CronService
+    from picobot.cron.types import CronJob, CronSchedule, CronStore
+
+    assert CronService is not None
+    assert CronJob is not None
+    assert CronSchedule is not None
+    assert CronStore is not None
+
+
+def test_cron_add_list_remove(tmp_path):
+    from picobot.cron.service import CronService
+    from picobot.cron.types import CronSchedule
+
+    store_path = tmp_path / "cron" / "jobs.json"
+    svc = CronService(store_path=store_path)
+
+    # Add a job
+    job = svc.add_job(
+        name="test-job",
+        schedule=CronSchedule(kind="every", every_ms=60_000),
+        message="Do something",
+    )
+    assert job.name == "test-job"
+    assert job.payload.message == "Do something"
+
+    # List
+    jobs = svc.list_jobs()
+    assert len(jobs) == 1
+    assert jobs[0].id == job.id
+
+    # Remove
+    assert svc.remove_job(job.id) is True
+    assert svc.list_jobs() == []
+
+
+def test_cron_persistence(tmp_path):
+    from picobot.cron.service import CronService
+    from picobot.cron.types import CronSchedule
+
+    store_path = tmp_path / "cron" / "jobs.json"
+
+    # Create and add a job
+    svc1 = CronService(store_path=store_path)
+    svc1.add_job(
+        name="persist-test",
+        schedule=CronSchedule(kind="every", every_ms=5000),
+        message="hello",
+    )
+
+    # Load from fresh instance
+    svc2 = CronService(store_path=store_path)
+    jobs = svc2.list_jobs()
+    assert len(jobs) == 1
+    assert jobs[0].name == "persist-test"
+
+
+def test_cron_enable_disable(tmp_path):
+    from picobot.cron.service import CronService
+    from picobot.cron.types import CronSchedule
+
+    store_path = tmp_path / "cron" / "jobs.json"
+    svc = CronService(store_path=store_path)
+
+    job = svc.add_job(
+        name="toggle-test",
+        schedule=CronSchedule(kind="every", every_ms=60_000),
+        message="test",
+    )
+
+    # Disable
+    result = svc.enable_job(job.id, enabled=False)
+    assert result is not None
+    assert result.enabled is False
+
+    # Should be hidden from default list
+    assert svc.list_jobs() == []
+    assert len(svc.list_jobs(include_disabled=True)) == 1
+
+    # Re-enable
+    result = svc.enable_job(job.id, enabled=True)
+    assert result.enabled is True
+    assert len(svc.list_jobs()) == 1
+
+
+def test_cron_tool():
+    from picobot.agent.tools.cron import CronTool
+    from picobot.cron.service import CronService
+
+    svc = MagicMock(spec=CronService)
+    tool = CronTool(cron_service=svc)
+    assert tool.name == "cron"
+    assert "action" in tool.parameters["properties"]
+
+
+def test_cron_service_status(tmp_path):
+    from picobot.cron.service import CronService
+
+    store_path = tmp_path / "cron" / "jobs.json"
+    svc = CronService(store_path=store_path)
+    s = svc.status()
+    assert s["enabled"] is False
+    assert s["jobs"] == 0

@@ -24,6 +24,9 @@ app = typer.Typer(
     no_args_is_help=True,
 )
 
+cron_app = typer.Typer(name="cron", help="Manage scheduled jobs.")
+app.add_typer(cron_app)
+
 console = Console()
 EXIT_COMMANDS = {"exit", "quit", "/exit", "/quit", ":q"}
 
@@ -163,6 +166,7 @@ def onboard():
     console.print(f"[green]✓[/green] Created workspace at {workspace}")
 
     _create_workspace_templates(workspace)
+    _seed_heartbeat_job()
 
     console.print(f"\n{__logo__} picobot is ready!")
     console.print("\nNext steps:")
@@ -212,6 +216,23 @@ Information about the user goes here.
 """,
     }
 
+    templates["HEARTBEAT.md"] = """# Heartbeat Tasks
+
+This file is checked periodically by your picobot agent.
+Add tasks below that you want the agent to work on during heartbeat checks.
+
+If this file has no tasks (only headers and comments), the agent will skip the heartbeat.
+
+## Active Tasks
+
+<!-- Add your periodic tasks below this line -->
+
+
+## Completed
+
+<!-- Move completed tasks here or delete them -->
+"""
+
     for filename, content in templates.items():
         file_path = workspace / filename
         if not file_path.exists():
@@ -245,6 +266,31 @@ def _make_provider(config):
     )
 
 
+def _make_cron_service():
+    """Create a CronService instance."""
+    from picobot.cron.service import CronService
+    return CronService()
+
+
+def _seed_heartbeat_job():
+    """Seed the default heartbeat cron job if none exists."""
+    from picobot.cron.service import CronService
+    from picobot.cron.types import CronSchedule
+
+    svc = CronService()
+    existing = svc.list_jobs(include_disabled=True)
+    # Check if a heartbeat job already exists
+    if any(j.name == "heartbeat" for j in existing):
+        return
+
+    svc.add_job(
+        name="heartbeat",
+        schedule=CronSchedule(kind="every", every_ms=30 * 60 * 1000),  # 30 min
+        message="Read the file HEARTBEAT.md in the workspace and execute any active tasks listed there. If there are no tasks, respond briefly that there's nothing to do.",
+    )
+    console.print("  [dim]Created default heartbeat cron job (every 30m)[/dim]")
+
+
 # ============================================================================
 # Agent Commands
 # ============================================================================
@@ -265,6 +311,7 @@ def agent(
 
     config = load_config()
     provider = _make_provider(config)
+    cron_service = _make_cron_service()
 
     if logs:
         logger.enable("picobot")
@@ -277,6 +324,7 @@ def agent(
         brave_api_key=config.tools.web.search.api_key or None,
         exec_config=config.tools.exec,
         restrict_to_workspace=config.tools.restrict_to_workspace,
+        cron_service=cron_service,
     )
 
     def _thinking_ctx():
@@ -298,36 +346,47 @@ def agent(
 
         def _exit_on_sigint(signum, frame):
             _restore_terminal()
+            cron_service.stop()
             console.print("\nGoodbye!")
             os._exit(0)
 
         signal.signal(signal.SIGINT, _exit_on_sigint)
 
         async def run_interactive():
-            while True:
-                try:
-                    _flush_pending_tty_input()
-                    user_input = await _read_interactive_input_async()
-                    command = user_input.strip()
-                    if not command:
-                        continue
+            # Wire cron to run jobs through the agent loop
+            async def _on_cron_job(job):
+                return await agent_loop.process_direct(job.payload.message, session_id)
 
-                    if _is_exit_command(command):
+            cron_service.on_job = _on_cron_job
+            await cron_service.start()
+
+            try:
+                while True:
+                    try:
+                        _flush_pending_tty_input()
+                        user_input = await _read_interactive_input_async()
+                        command = user_input.strip()
+                        if not command:
+                            continue
+
+                        if _is_exit_command(command):
+                            _restore_terminal()
+                            console.print("\nGoodbye!")
+                            break
+
+                        with _thinking_ctx():
+                            response = await agent_loop.process_direct(user_input, session_id)
+                        _print_agent_response(response, render_markdown=markdown)
+                    except KeyboardInterrupt:
                         _restore_terminal()
                         console.print("\nGoodbye!")
                         break
-
-                    with _thinking_ctx():
-                        response = await agent_loop.process_direct(user_input, session_id)
-                    _print_agent_response(response, render_markdown=markdown)
-                except KeyboardInterrupt:
-                    _restore_terminal()
-                    console.print("\nGoodbye!")
-                    break
-                except EOFError:
-                    _restore_terminal()
-                    console.print("\nGoodbye!")
-                    break
+                    except EOFError:
+                        _restore_terminal()
+                        console.print("\nGoodbye!")
+                        break
+            finally:
+                cron_service.stop()
 
         asyncio.run(run_interactive())
 
@@ -361,6 +420,104 @@ def status():
             console.print(f"Local: [green]✓ {local.api_base}[/green]")
         else:
             console.print("Local: [dim]not set[/dim]")
+
+
+# ============================================================================
+# Cron Commands
+# ============================================================================
+
+
+@cron_app.command("list")
+def cron_list(
+    all_jobs: bool = typer.Option(False, "--all", "-a", help="Include disabled jobs"),
+):
+    """List scheduled jobs."""
+    svc = _make_cron_service()
+    jobs = svc.list_jobs(include_disabled=all_jobs)
+    if not jobs:
+        console.print("[dim]No scheduled jobs.[/dim]")
+        return
+    for j in jobs:
+        status = "[green]enabled[/green]" if j.enabled else "[red]disabled[/red]"
+        schedule = j.schedule.kind
+        if j.schedule.kind == "every" and j.schedule.every_ms:
+            schedule = f"every {j.schedule.every_ms // 1000}s"
+        elif j.schedule.kind == "cron" and j.schedule.expr:
+            schedule = f"cron({j.schedule.expr})"
+        console.print(f"  {j.id}  {j.name}  [{schedule}]  {status}")
+
+
+@cron_app.command("add")
+def cron_add(
+    message: str = typer.Argument(..., help="Message to send to the agent"),
+    every: int = typer.Option(None, "--every", "-e", help="Interval in seconds"),
+    cron_expr: str = typer.Option(None, "--cron", "-c", help="Cron expression"),
+    name: str = typer.Option(None, "--name", "-n", help="Job name"),
+):
+    """Add a scheduled job."""
+    from picobot.cron.types import CronSchedule
+
+    if not every and not cron_expr:
+        console.print("[red]Error: specify --every or --cron[/red]")
+        raise typer.Exit(1)
+
+    if every:
+        schedule = CronSchedule(kind="every", every_ms=every * 1000)
+    else:
+        schedule = CronSchedule(kind="cron", expr=cron_expr)
+
+    svc = _make_cron_service()
+    job = svc.add_job(
+        name=name or message[:30],
+        schedule=schedule,
+        message=message,
+    )
+    console.print(f"[green]Created job '{job.name}' (id: {job.id})[/green]")
+
+
+@cron_app.command("remove")
+def cron_remove(
+    job_id: str = typer.Argument(..., help="Job ID to remove"),
+):
+    """Remove a scheduled job."""
+    svc = _make_cron_service()
+    if svc.remove_job(job_id):
+        console.print(f"[green]Removed job {job_id}[/green]")
+    else:
+        console.print(f"[red]Job {job_id} not found[/red]")
+
+
+@cron_app.command("enable")
+def cron_enable(
+    job_id: str = typer.Argument(..., help="Job ID"),
+    disable: bool = typer.Option(False, "--disable", "-d", help="Disable instead"),
+):
+    """Enable or disable a scheduled job."""
+    svc = _make_cron_service()
+    result = svc.enable_job(job_id, enabled=not disable)
+    if result:
+        state = "disabled" if disable else "enabled"
+        console.print(f"[green]Job {job_id} {state}[/green]")
+    else:
+        console.print(f"[red]Job {job_id} not found[/red]")
+
+
+@cron_app.command("run")
+def cron_run(
+    job_id: str = typer.Argument(..., help="Job ID to run"),
+    force: bool = typer.Option(False, "--force", "-f", help="Run even if disabled"),
+):
+    """Manually trigger a scheduled job."""
+    svc = _make_cron_service()
+
+    async def _run():
+        return await svc.run_job(job_id, force=force)
+
+    success = asyncio.run(_run())
+    if success:
+        console.print(f"[green]Job {job_id} executed[/green]")
+    else:
+        console.print(f"[red]Job {job_id} not found or disabled[/red]")
 
 
 if __name__ == "__main__":

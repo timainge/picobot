@@ -8,6 +8,7 @@ from loguru import logger
 
 from picobot.agent.context import ContextBuilder
 from picobot.agent.subagent import SubagentManager
+from picobot.agent.tools.cron import CronTool
 from picobot.agent.tools.filesystem import EditFileTool, ListDirTool, ReadFileTool, WriteFileTool
 from picobot.agent.tools.registry import ToolRegistry
 from picobot.agent.tools.shell import ExecTool
@@ -39,6 +40,7 @@ class AgentLoop:
         exec_config: Any = None,
         restrict_to_workspace: bool = False,
         session_manager: SessionManager | None = None,
+        cron_service: Any = None,
     ):
         from picobot.config.schema import ExecToolConfig
         self.provider = provider
@@ -48,6 +50,7 @@ class AgentLoop:
         self.brave_api_key = brave_api_key
         self.exec_config = exec_config or ExecToolConfig()
         self.restrict_to_workspace = restrict_to_workspace
+        self.cron_service = cron_service
 
         self.context = ContextBuilder(workspace)
         self.sessions = session_manager or SessionManager(workspace)
@@ -82,6 +85,9 @@ class AgentLoop:
 
         spawn_tool = SpawnTool(manager=self.subagents)
         self.tools.register(spawn_tool)
+
+        if self.cron_service:
+            self.tools.register(CronTool(cron_service=self.cron_service))
 
     async def process_direct(
         self,

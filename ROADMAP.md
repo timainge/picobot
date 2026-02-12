@@ -41,21 +41,48 @@ Reduced codebase from ~8,500 to ~2,800 lines of Python.
 | `agent/tools/spawn.py` | 65 lines | 48 lines | Removed channel context |
 | `config/loader.py` | ~120 lines | 80 lines | Removed migration logic |
 
-**Dependencies:** Reduced from ~20 to 9 (removed all channel-specific packages, websockets, croniter, etc.)
+**Dependencies:** Reduced from ~20 to 9 (removed all channel-specific packages, websockets, etc.)
 
 **Tests:** Created 18 smoke tests covering imports, config, tools, memory, sessions, skills, and context building.
 
 **Verified:** `picobot onboard`, `picobot status`, `picobot --version`, `pytest` all passing. Ruff lint clean.
+
+### Phase 1.5: Re-add Cron Service (2026-02-12) — DONE
+
+Re-ported the cron scheduling service from nanobot after realizing it's important for agent autonomy. Simplified by merging the heartbeat service into a default cron job.
+
+**Added:**
+- `picobot/cron/types.py` — CronSchedule, CronPayload, CronJob, CronStore dataclasses
+- `picobot/cron/service.py` — Full scheduling engine (at/every/cron modes, persistence, async timer)
+- `picobot/cron/__init__.py` — Package exports
+- `picobot/agent/tools/cron.py` — Agent-facing tool (add, list, remove scheduled jobs)
+- HEARTBEAT.md workspace template — Periodic task file checked by heartbeat job
+- 6 new tests covering cron service CRUD, persistence, enable/disable, tool, and status
+
+**Simplified from nanobot:**
+- Removed channel delivery (`deliver`, `channel`, `to` fields) — jobs call `process_direct()` directly
+- Heartbeat is now a default cron job (every 30min) instead of a separate service module
+- Cron job seeded automatically during `picobot onboard`
+
+**Wired into:**
+- `AgentLoop.__init__()` — optional `cron_service` parameter, registers CronTool when provided
+- CLI `agent` command — creates CronService, passes to AgentLoop, starts/stops around REPL
+- CLI `cron` subcommand group — `list`, `add`, `remove`, `enable`, `run`
+- `onboard` — seeds default heartbeat cron job
+
+**Dependencies:** Added `croniter>=1.0.0`
+
+**Verified:** 24 tests passing. Ruff lint clean.
 
 ---
 
 ## Current Architecture
 
 ```
-picobot/                          2,791 lines total
-  cli/commands.py                   367  — onboard, agent (REPL + single-message), status
+picobot/                          ~3,350 lines total
+  cli/commands.py                   524  — onboard, agent (REPL + single-message), status, cron subcommands
   agent/
-    loop.py                         160  — ReAct loop, process_direct() interface
+    loop.py                         166  — ReAct loop, process_direct() interface
     context.py                      224  — system prompt assembly (bootstrap + memory + skills)
     skills.py                       228  — progressive skill loading (always-loaded vs on-demand)
     subagent.py                     153  — background task execution
@@ -68,6 +95,10 @@ picobot/                          2,791 lines total
       shell.py                      144  — exec with safety guards
       spawn.py                       48  — spawn subagent tool
       message.py                     40  — no-op stub for CLI
+      cron.py                        106  — schedule/list/remove cron jobs
+  cron/
+    types.py                          71  — CronSchedule, CronJob, CronStore dataclasses
+    service.py                       379  — scheduling engine (at/every/cron, persistence, async timer)
   config/
     schema.py                        90  — Pydantic config (agents, providers, tools)
     loader.py                        80  — JSON load/save with camelCase conversion
@@ -81,7 +112,7 @@ picobot/                          2,791 lines total
   utils/helpers.py                   91  — path helpers, truncation, formatting
   skills/                                — built-in skills (github, weather, summarize, tmux, skill-creator)
 tests/
-  test_basics.py                    235  — 18 smoke tests
+  test_basics.py                    340  — 24 smoke tests (imports, config, tools, memory, sessions, skills, context, cron)
 ```
 
 ---
