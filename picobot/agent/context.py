@@ -102,6 +102,8 @@ Your workspace is at: {workspace_path}
 - Knowledge base: {workspace_path}/knowledge/ (use the `kb` tool to search, read, store)
 - Custom skills: {workspace_path}/skills/{{skill-name}}/SKILL.md
 
+Your workspace is git-tracked. Use `exec` with `git log --oneline` to see change history.
+
 Always be helpful, accurate, and concise. When using tools, explain what you're doing.
 When remembering something, use the `kb` tool to store it in the knowledge base."""
 

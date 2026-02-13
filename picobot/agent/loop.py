@@ -25,6 +25,7 @@ from picobot.agent.tools.spawn import SpawnTool
 from picobot.agent.tools.web import WebFetchTool, WebSearchTool
 from picobot.providers.base import LLMProvider, LLMResponse, ToolCallRequest
 from picobot.session.manager import SessionManager
+from picobot.workspace.tracker import ToolCallLogger, WorkspaceGit
 
 
 class AgentLoop:
@@ -229,6 +230,17 @@ class AgentLoop:
         preview = content[:80] + "..." if len(content) > 80 else content
         logger.info(f"Processing: {preview}")
 
+        # Set up tool call logger
+        logs_dir = Path.home() / ".picobot" / "data" / "logs"
+        logs_dir.mkdir(parents=True, exist_ok=True)
+        tc_logger = ToolCallLogger(session_key, logs_dir)
+        tc_logger.write_session_start()
+
+        async def _log_event(event):
+            await tc_logger.handle_event(event)
+            if on_event:
+                await on_event(event)
+
         # Get or create session
         session = self.sessions.get_or_create(session_key)
 
@@ -245,10 +257,11 @@ class AgentLoop:
 
         while iteration < self.max_iterations:
             iteration += 1
+            tc_logger.set_turn(iteration)
 
             # Get LLM response — streaming if callback provided, otherwise blocking
             if on_event:
-                response = await self._stream_turn(messages, on_event)
+                response = await self._stream_turn(messages, _log_event)
             else:
                 response = await self.provider.chat(
                     messages=messages,
@@ -281,21 +294,19 @@ class AgentLoop:
                     args_str = json.dumps(tool_call.arguments, ensure_ascii=False)
                     logger.info(f"Tool call: {tool_call.name}({args_str[:200]})")
 
-                    if on_event:
-                        await on_event(ToolCallStart(
-                            id=tool_call.id,
-                            name=tool_call.name,
-                            arguments=tool_call.arguments,
-                        ))
+                    await _log_event(ToolCallStart(
+                        id=tool_call.id,
+                        name=tool_call.name,
+                        arguments=tool_call.arguments,
+                    ))
 
                     result = await self.tools.execute(tool_call.name, tool_call.arguments)
 
-                    if on_event:
-                        await on_event(ToolCallDone(
-                            id=tool_call.id,
-                            name=tool_call.name,
-                            result=result,
-                        ))
+                    await _log_event(ToolCallDone(
+                        id=tool_call.id,
+                        name=tool_call.name,
+                        result=result,
+                    ))
 
                     messages = self.context.add_tool_result(
                         messages, tool_call.id, tool_call.name, result,
@@ -315,6 +326,11 @@ class AgentLoop:
 
         preview = final_content[:120] + "..." if len(final_content) > 120 else final_content
         logger.info(f"Response: {preview}")
+
+        # Git commit workspace changes
+        git = WorkspaceGit(self.workspace)
+        sha = git.commit(f"session {session_key}: {tc_logger.get_summary()}")
+        tc_logger.write_session_end(commit_sha=sha)
 
         # Save to session
         session.add_message("user", content)

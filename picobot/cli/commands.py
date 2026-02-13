@@ -364,6 +364,16 @@ If this file has no tasks (only headers and comments), the agent will skip the h
                 if not dst.exists():
                     shutil.copytree(src, dst)
 
+    # Initialize git tracking for workspace
+    from picobot.workspace.tracker import WorkspaceGit
+    git = WorkspaceGit(workspace)
+    warnings = git.check_setup()
+    if warnings:
+        for w in warnings:
+            console.print(f"  [yellow]⚠ {w}[/yellow]")
+    elif git.init():
+        console.print("  [dim]Initialized git tracking[/dim]")
+
 
 def _make_provider(config):
     """Create LiteLLMProvider from config."""
