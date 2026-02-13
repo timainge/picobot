@@ -243,18 +243,34 @@ def wipe():
         console.print("[yellow]No workspace to wipe.[/yellow]")
         raise typer.Exit()
 
-    console.print(f"This will delete [bold]{workspace}[/bold] and all its contents.")
-    console.print(f"Config at [cyan]{config_path}[/cyan] will be preserved.")
+    also_wipe_config = not typer.confirm(
+        "Keep config (API keys, model settings)?", default=True
+    )
+
+    console.print(f"\nThis will delete [bold]{workspace}[/bold] and all its contents.")
+    if also_wipe_config:
+        console.print(f"Config at [cyan]{config_path}[/cyan] will also be deleted.")
     if not typer.confirm("Continue?"):
         raise typer.Exit()
 
     shutil.rmtree(workspace)
     console.print(f"[green]✓[/green] Deleted {workspace}")
 
+    if also_wipe_config and config_path.exists():
+        config_path.unlink()
+        console.print(f"[green]✓[/green] Deleted {config_path}")
+
     # Re-create fresh workspace + KB
     _create_workspace_templates(workspace)
     _seed_heartbeat_job()
     console.print(f"[green]✓[/green] Re-initialized fresh workspace at {workspace}")
+
+    if also_wipe_config:
+        from picobot.config.loader import save_config
+        from picobot.config.schema import Config
+        save_config(Config())
+        console.print(f"[green]✓[/green] Created default config at {config_path}")
+        console.print("\nAdd your API key to [cyan]~/.picobot/config.json[/cyan]")
 
 
 def _create_workspace_templates(workspace: Path):
