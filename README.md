@@ -68,15 +68,22 @@ Interactive mode exits: `exit`, `quit`, `/exit`, `/quit`, `:q`, or `Ctrl+C`.
 ## Architecture
 
 ```
-picobot/                          ~3,350 lines
+picobot/
   cli/commands.py                 — onboard, agent REPL, status, cron subcommands
   agent/
     loop.py                       — ReAct loop, process_direct() interface
-    context.py                    — system prompt assembly (identity + memory + skills)
+    context.py                    — system prompt assembly (identity + knowledge + skills)
+    knowledge.py                  — progressive knowledge base (topics, YAML frontmatter, search)
     skills.py                     — progressive skill loading (always-loaded vs on-demand)
     subagent.py                   — background task execution
-    memory.py                     — MEMORY.md + daily notes
-    tools/                        — read/write/edit/listdir, exec, web search/fetch, cron, spawn
+    tools/
+      pathguard.py                — centralized path access control (allow/block lists)
+      filesystem.py               — read/write/edit/listdir
+      knowledge.py                — kb tool (search, read, store, topics)
+      shell.py                    — exec with safety guards
+      web.py                      — web search (Brave) + fetch
+      cron.py                     — schedule/list/remove cron jobs
+      spawn.py                    — spawn subagent tool
   cron/
     types.py                      — CronSchedule, CronJob, CronStore dataclasses
     service.py                    — scheduling engine (at/every/cron, persistence, async timer)
@@ -85,9 +92,43 @@ picobot/                          ~3,350 lines
     litellm_provider.py           — LiteLLM wrapper (OpenAI-compatible + Anthropic)
   session/manager.py              — JSONL session persistence
   config/                         — Pydantic config, JSON loader
-  bus/                            — message event types, async queue
-  skills/                         — built-in skills (github, weather, summarize, tmux, skill-creator)
+  skills/                         — built-in skills (see below)
 ```
+
+## What Changed from Nanobot
+
+### Cut from nanobot
+
+| Component | Details |
+|-----------|---------|
+| 9 chat channels | telegram, discord, whatsapp, feishu, mochat, dingtalk, email, slack, qq |
+| Channel infrastructure | base class, manager, message bus routing |
+| Provider registry | 12-provider declarative system, transcription provider |
+| WhatsApp bridge | Node.js bridge (`bridge/`) |
+| Flat memory system | `memory.py` with `MEMORY.md` + daily notes — replaced by knowledge base |
+| Demo assets | GIFs (`case/`), upstream docs (`SECURITY.md`, `COMMUNICATION.md`) |
+| ~12 dependencies | All channel-specific packages, websockets, etc. |
+
+### Added to picobot
+
+| Component | Details |
+|-----------|---------|
+| Knowledge base | Structured topic tree (`self/`, `user/`, `projects/`, `domains/`, `journal/`, `meta/`) with YAML frontmatter, two-phase search, duplicate detection, Handlebars templates |
+| `kb` tool | Agent-facing tool for search, read, store, topics |
+| PathGuard | Centralized allow/block path lists for filesystem + shell tools |
+| Self-improvement skills | `self-reflect` (extract patterns from sessions), `self-evaluate` (score on 5 dimensions), `self-improve` (turn findings into KB updates or proposals) |
+| `kb` skill | On-demand protocol teaching search-before-store, topic selection, curation |
+| Cron + heartbeat | Re-ported and simplified — heartbeat is a default cron job, not a separate service |
+
+### Simplified from nanobot
+
+| Area | Before | After |
+|------|--------|-------|
+| Config | 287 lines, 9 channel configs, 12 provider configs | ~90 lines, 2 providers (openai, local) |
+| Agent loop | MessageBus consumer + process_direct | `process_direct()` only |
+| Providers | Registry with 12 declarative providers | LiteLLM as sole abstraction |
+| CLI | 842 lines with gateway/channels/cron | ~530 lines, onboard/agent/status/cron |
+| Dependencies | ~20 packages | 10 packages |
 
 ## Cron and Heartbeat
 
@@ -106,9 +147,11 @@ Config file: `~/.picobot/config.json`
 | `providers.openai` | `apiKey`, `apiBase` (optional) |
 | `providers.local` | `apiKey`, `apiBase` — for local/self-hosted models |
 | `agents.defaults` | `model`, `maxToolIterations` |
-| `tools.exec` | `timeout`, `allowedCommands` |
+| `tools.exec` | `timeout` |
 | `tools.web.search` | `apiKey` (Brave Search, optional) |
 | `tools.restrictToWorkspace` | Sandbox agent to workspace directory |
+| `tools.allowPaths` | Paths allowed outside workspace (when restricted) |
+| `tools.blockPaths` | Paths always denied (block overrides allow) |
 
 ## Roadmap
 
@@ -116,9 +159,9 @@ See [ROADMAP.md](ROADMAP.md) for detailed changelog and next steps.
 
 - **Phase 1**: Strip and simplify (8,500 -> ~2,800 lines) -- done
 - **Phase 1.5**: Re-add cron service with heartbeat -- done
-- **Phase 2**: Progressive knowledge base
-- **Phase 3**: Self-improvement skills (reflect, evaluate, improve)
-- **Phase 4**: Agent loop reliability (token budget, error recovery, tracing)
+- **Phase 2**: Progressive knowledge base -- done
+- **Phase 3**: Self-improvement skills (reflect, evaluate, improve) -- done
+- **Phase 4**: Agent loop reliability (token budget, error recovery, tracing, episodic sessions)
 - **Phase 5**: JSON-over-stdio channel
 
 ## License
