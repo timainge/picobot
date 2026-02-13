@@ -179,6 +179,7 @@ Can proceed in parallel with Phases 2-3.
 - **Error recovery** in `loop.py` — tool retry for transient errors, LLM error recovery with backoff, stuck detection (same tool+args called twice)
 - **Observability** (`trace.py`) — structured trace per loop execution (timing, token counts, outcome), stored as JSONL, viewable with `--verbose`
 - **Context window management** in `session/manager.py` — sliding window (keep first + last N exchanges), configurable `max_history_messages`
+- **Episodic sessions** — currently sessions are channel-keyed (one infinite JSONL per channel), not episodic. Stale context from old conversations bleeds in. Add new-session-per-invocation or timeout-based session boundaries, with optional explicit `--session` override for continuations
 
 ### Phase 5: JSON Channel
 
