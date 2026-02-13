@@ -113,7 +113,7 @@ picobot/
 
 | Component | Details |
 |-----------|---------|
-| Knowledge base | Structured topic tree (`self/`, `user/`, `projects/`, `domains/`, `journal/`, `meta/`) with YAML frontmatter, two-phase search, duplicate detection, Handlebars templates |
+| Knowledge base | Structured topic tree (`self/`, `user/`, `projects/`, `domains/`, `journal/`) with YAML frontmatter, two-phase search, duplicate detection, Handlebars templates |
 | `kb` tool | Agent-facing tool for search, read, store, topics |
 | PathGuard | Centralized allow/block path lists for filesystem + shell tools |
 | Self-improvement skills | `self-reflect` (extract patterns from sessions), `self-evaluate` (score on 5 dimensions), `self-improve` (turn findings into KB updates or proposals) |

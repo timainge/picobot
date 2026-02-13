@@ -6,7 +6,9 @@ metadata: "{}"
 
 # Self-Reflect
 
-Analyze your recent session history and extract actionable patterns.
+Analyze your recent session history and capture raw observations in `journal/`.
+
+These are **captures, not conclusions**. The goal is to get observations out of the session and into the knowledge base quickly so they can be processed later by `self-evaluate` and `self-improve`.
 
 ## When to Use
 
@@ -39,10 +41,10 @@ Scan for these signal types:
 
 ### 3. Write Reflection
 
-For each significant pattern found, store it in the knowledge base:
+For each significant pattern found, store it in the knowledge base as a raw observation:
 
 ```
-kb(action="store", topic="meta", title="Reflection: <brief description>", content="...", tags=["reflection", "<signal-type>"])
+kb(action="store", topic="journal", title="Reflection: <brief description>", content="...", tags=["reflection", "<signal-type>"])
 ```
 
 **Reflection format:**
@@ -61,12 +63,9 @@ kb(action="store", topic="meta", title="Reflection: <brief description>", conten
 - [ ] <Concrete thing to do: update KB entry, change behavior, etc.>
 ```
 
-### 4. Update Existing Knowledge
+### 4. Cross-reference Existing Knowledge
 
-If a reflection reveals information that should be stored elsewhere:
-- User preferences → store in `user/` topic
-- Project details → store in `projects/` topic
-- Your own behavior patterns → store in `self/` topic
+If a reflection reveals information that clearly belongs elsewhere, note it in the action items but **don't promote it yet** — that's the job of `self-improve`. Keep the reflection in `journal/` as a raw capture.
 
 Always `kb(action="search", ...)` before storing to avoid duplicates.
 

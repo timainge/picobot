@@ -45,7 +45,7 @@ Config: `~/.picobot/config.json`, workspace: `~/.picobot/workspace/`, knowledge:
 
 The `kb` tool is the agent's persistent memory. No legacy `memory.py` — KB is the sole memory system.
 
-- Topics: `self/`, `user/`, `projects/`, `domains/`, `journal/`
+- Topics: `self/` (stable/processed), `user/`, `projects/`, `domains/`, `journal/` (raw captures)
 - Entries use YAML frontmatter (title, topic, tags, created, updated)
 - Two-phase search: frontmatter tags/title first, full-text fallback
 - Duplicate detection on store (title >60% overlap or content >70% overlap)

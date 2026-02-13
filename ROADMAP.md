@@ -164,11 +164,11 @@ tests/
 Three SKILL.md files forming a pipeline: **reflect → evaluate → improve**. Pure markdown instruction protocols — no new Python code.
 
 **Added:**
-- `picobot/skills/self-reflect/SKILL.md` — reads session JSONL, extracts patterns (corrections, failures, successes, preferences, knowledge gaps), stores reflections in `knowledge/meta/`
-- `picobot/skills/self-evaluate/SKILL.md` — scores interactions on 5 dimensions (accuracy, efficiency, helpfulness, knowledge use, communication), tracks trends across evaluations
-- `picobot/skills/self-improve/SKILL.md` — reads evaluations/reflections, takes concrete actions (store knowledge, fix tags, consolidate entries), creates proposals for uncertain changes
-- `meta` topic added to KB default topics — for reflections, evaluations, and improvement proposals
-- 5 new tests covering meta topic CRUD and skill discoverability/content
+- `picobot/skills/self-reflect/SKILL.md` — reads session JSONL, extracts patterns (corrections, failures, successes, preferences, knowledge gaps), stores raw reflections in `knowledge/journal/`
+- `picobot/skills/self-evaluate/SKILL.md` — scores interactions on 5 dimensions (accuracy, efficiency, helpfulness, knowledge use, communication), stores evaluations in `knowledge/self/`
+- `picobot/skills/self-improve/SKILL.md` — reads journal observations + evaluations, promotes raw captures into stable knowledge across topics, creates proposals for uncertain changes
+- `journal/` = capture layer (raw observations), `self/` = distilled layer (stable conclusions)
+- 5 new tests covering journal topic CRUD and skill discoverability/content
 
 **Pipeline:** `self-reflect` → `self-evaluate` → `self-improve` (each can be triggered independently or chained via sub-agent)
 

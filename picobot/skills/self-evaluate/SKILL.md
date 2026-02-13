@@ -6,7 +6,7 @@ metadata: "{}"
 
 # Self-Evaluate
 
-Score your recent interactions to identify strengths and areas for improvement.
+Score your recent interactions to identify strengths and areas for improvement. Evaluations are **processed, stable knowledge** — they go in `self/`, not `journal/`.
 
 ## When to Use
 
@@ -35,9 +35,9 @@ Read the session history:
 read_file(path="~/.picobot/sessions/cli_default.jsonl")
 ```
 
-Also check for recent reflections:
+Also check for recent reflections (raw observations from journal):
 ```
-kb(action="search", query="reflection", topic="meta")
+kb(action="search", query="reflection", topic="journal")
 ```
 
 ### 2. Score Each Interaction Block
@@ -56,8 +56,10 @@ Calculate:
 
 ### 4. Store Evaluation
 
+Evaluations are stable, processed self-knowledge:
+
 ```
-kb(action="store", topic="meta", title="Evaluation: <date>", content="...", tags=["evaluation", "<lowest-dimension>"])
+kb(action="store", topic="self", title="Evaluation: <date>", content="...", tags=["evaluation", "<lowest-dimension>"])
 ```
 
 **Evaluation format:**
@@ -89,7 +91,7 @@ kb(action="store", topic="meta", title="Evaluation: <date>", content="...", tags
 
 Search for previous evaluations:
 ```
-kb(action="search", query="evaluation", topic="meta")
+kb(action="search", query="evaluation", topic="self")
 ```
 
 If previous evaluations exist, read the most recent one and note:

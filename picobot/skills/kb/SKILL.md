@@ -24,14 +24,14 @@ gives you context on what already exists and helps you write better entries.
 
 | Topic | Use For | Examples |
 |-------|---------|---------|
-| **self** | Your identity, capabilities, behaviors | "I tend to be verbose", learned tool patterns |
+| **self** | Stable self-knowledge: identity, capabilities, learned behaviors, evaluations, improvements | "I tend to be verbose", tool patterns, evaluation scores |
 | **user** | User preferences, context, patterns | "Prefers dark mode", timezone, communication style |
 | **projects** | Project-specific technical knowledge | Architecture decisions, file structures, conventions |
 | **domains** | Domain expertise, references | Design patterns, API quirks, best practices |
-| **journal** | Observations, reflections, open questions | "Today I noticed...", things to revisit |
+| **journal** | Raw observations, unprocessed notes, things to revisit — capture layer | "Today I noticed...", reflections, things to promote later |
 
 **When in doubt:** `user` for things about the user, `projects` for code/technical info,
-`domains` for general knowledge, `journal` for ephemeral observations.
+`domains` for general knowledge, `journal` for raw captures (promote to other topics later).
 
 ## Entry Quality Standards
 

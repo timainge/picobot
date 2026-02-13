@@ -6,7 +6,7 @@ metadata: "{}"
 
 # Self-Improve
 
-Turn reflections and evaluations into concrete improvements.
+Turn raw journal observations into stable knowledge. This is the **promotion step** — read from `journal/`, distill into stable knowledge, promote to the right topic (`self/`, `user/`, `domains/`, etc.).
 
 ## When to Use
 
@@ -19,8 +19,8 @@ Turn reflections and evaluations into concrete improvements.
 ### 1. Read Evaluations and Reflections
 
 ```
-kb(action="search", query="evaluation", topic="meta")
-kb(action="search", query="reflection", topic="meta")
+kb(action="search", query="evaluation", topic="self")
+kb(action="search", query="reflection", topic="journal")
 ```
 
 Read the most recent evaluation and any reflections since the last improvement pass.
@@ -49,10 +49,10 @@ For each target, choose the appropriate action:
 
 ### 4. Create Improvement Proposal
 
-For changes that require user approval or that you're uncertain about, create a proposal instead of acting directly:
+For changes that require user approval or that you're uncertain about, create a proposal:
 
 ```
-kb(action="store", topic="meta", title="Proposal: <description>", content="...", tags=["proposal", "<dimension>"])
+kb(action="store", topic="self", title="Proposal: <description>", content="...", tags=["proposal", "<dimension>"])
 ```
 
 **Proposal format:**
@@ -86,7 +86,7 @@ Act directly (without proposal) for:
 After taking actions, record what you did:
 
 ```
-kb(action="store", topic="meta", title="Improvement: <date>", content="...", tags=["improvement", "<dimension>"])
+kb(action="store", topic="self", title="Improvement: <date>", content="...", tags=["improvement", "<dimension>"])
 ```
 
 **Improvement format:**
@@ -99,12 +99,25 @@ kb(action="store", topic="meta", title="Improvement: <date>", content="...", tag
 - <Action 1: what you did and why>
 - <Action 2: ...>
 
+## Journal entries processed
+- <List of journal/ entries that were promoted or addressed>
+
 ## Proposals created
 - <Proposal title, or "none">
 
 ## Expected impact
 <Which dimensions should improve>
 ```
+
+## The Promotion Flow
+
+The core job of this skill:
+
+1. Read raw observations from `journal/` (written by `self-reflect`)
+2. Read evaluation scores from `self/` (written by `self-evaluate`)
+3. Distill journal observations into stable knowledge
+4. Promote to the right topic: `self/`, `user/`, `domains/`, `projects/`
+5. Record what was done so journal entries can be considered processed
 
 ## Safety Guardrails
 
@@ -119,4 +132,5 @@ kb(action="store", topic="meta", title="Improvement: <date>", content="...", tag
 Summarize:
 - Actions taken (count and brief descriptions)
 - Proposals created (count and titles)
+- Journal entries processed
 - Expected impact on which dimensions

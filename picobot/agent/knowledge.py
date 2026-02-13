@@ -17,7 +17,7 @@ class KnowledgeBase:
     Two-phase search: frontmatter tags/title first, full-text fallback.
     """
 
-    DEFAULT_TOPICS = ["self", "user", "projects", "domains", "journal", "meta"]
+    DEFAULT_TOPICS = ["self", "user", "projects", "domains", "journal"]
 
     def __init__(self, base_path: Path | None = None, workspace: Path | None = None):
         if base_path:
@@ -350,12 +350,11 @@ Your structured memory. Use the `kb` tool to search, read, and store knowledge.
 
 | Topic | Description |
 |-------|-------------|
-| self/ | Your identity, capabilities, personality, goals |
+| self/ | Stable self-knowledge: identity, capabilities, learned behaviors, evaluation scores, improvement records |
 | user/ | User preferences, context, working style |
 | projects/ | Project-specific knowledge, architectures, decisions |
 | domains/ | Domain expertise, technical references, patterns |
-| journal/ | Daily observations, reflections, open questions |
-| meta/ | Self-improvement: reflections, evaluations, proposals |
+| journal/ | Raw temporal observations, unprocessed notes, things to revisit — write here first, promote later |
 
 ## Quick Reference
 
@@ -371,12 +370,11 @@ Your structured memory. Use the `kb` tool to search, read, and store knowledge.
 
     def _topic_readme_content(self, topic: str) -> str:
         descriptions = {
-            "self": "Knowledge about yourself: identity, capabilities, personality, goals, and learned behaviors.",
+            "self": "Stable, processed self-knowledge: identity, capabilities, learned behaviors, evaluation scores, improvement records. The distilled layer — if it's here, trust and act on it.",
             "user": "Information about the user: preferences, communication style, context, and working patterns.",
             "projects": "Project-specific knowledge: architectures, key decisions, file structures, and conventions.",
             "domains": "Domain expertise: technical references, patterns, best practices, and learned techniques.",
-            "journal": "Daily observations, reflections, open questions, and things to revisit.",
-            "meta": "Self-improvement: reflections on past interactions, performance evaluations, and improvement proposals.",
+            "journal": "Raw temporal observations, unprocessed notes, things to revisit. The capture layer — write here first, promote later.",
         }
         desc = descriptions.get(topic, f"Knowledge entries for the {topic} topic.")
 

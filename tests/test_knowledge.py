@@ -18,8 +18,8 @@ def test_ensure_structure(tmp_path):
         assert (tmp_path / "knowledge" / topic).is_dir()
         assert (tmp_path / "knowledge" / topic / "README.md").exists()
 
-    # meta topic included
-    assert (tmp_path / "knowledge" / "meta").is_dir()
+    # meta topic should NOT exist (merged into self/ + journal/)
+    assert not (tmp_path / "knowledge" / "meta").is_dir()
 
 
 def test_ensure_structure_idempotent(tmp_path):
@@ -166,7 +166,7 @@ def test_topics_listing(tmp_path):
     assert "projects/" in result
     assert "domains/" in result
     assert "journal/" in result
-    assert "meta/" in result
+    assert "meta/" not in result
 
 
 def test_context_summary(tmp_path):
@@ -380,23 +380,23 @@ def test_context_builder_no_kb(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# Meta topic + self-improvement skills
+# Journal topic + self-improvement skills
 # ---------------------------------------------------------------------------
 
 
-def test_meta_topic_store_and_search(tmp_path):
+def test_journal_topic_store_and_search(tmp_path):
     from picobot.agent.knowledge import KnowledgeBase
 
     kb = KnowledgeBase(workspace=tmp_path)
     kb.ensure_structure()
 
     result = kb.store(
-        "meta",
+        "journal",
         "Reflection: Misread config format",
         "## What happened\nAssumed YAML but it was JSON.\n\n## Lesson\nAlways check file extension first.",
         tags=["reflection", "correction"],
     )
-    assert result.startswith("Stored: meta/")
+    assert result.startswith("Stored: journal/")
 
     search = kb.search("reflection correction")
     assert "Misread config" in search
