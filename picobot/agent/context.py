@@ -18,7 +18,7 @@ class ContextBuilder:
     into a coherent prompt for the LLM.
     """
 
-    BOOTSTRAP_FILES = ["AGENTS.md", "SOUL.md", "USER.md", "TOOLS.md", "IDENTITY.md"]
+    BOOTSTRAP_FILES = ["AGENTS.md", "SOUL.md", "USER.md", "TOOLS.md"]
 
     def __init__(self, workspace: Path):
         self.workspace = workspace
@@ -75,37 +75,38 @@ Skills with available="false" need dependencies installed first - you can try in
 
         return "\n\n---\n\n".join(parts)
 
+    _FALLBACK_IDENTITY = """# picobot
+
+You are picobot, a helpful AI assistant with access to tools for files, shell, web, and subagents.
+
+## Current Time
+{{timestamp}}
+
+## Runtime
+{{runtime}}
+
+## Workspace
+Your workspace is at: {{workspace_path}}
+"""
+
     def _get_identity(self) -> str:
-        """Get the core identity section."""
+        """Get the core identity section from workspace IDENTITY.md template."""
         from datetime import datetime
         now = datetime.now().strftime("%Y-%m-%d %H:%M (%A)")
         workspace_path = str(self.workspace.expanduser().resolve())
         system = platform.system()
         runtime = f"{'macOS' if system == 'Darwin' else system} {platform.machine()}, Python {platform.python_version()}"
 
-        return f"""# picobot 🐈
+        identity_path = self.workspace / "IDENTITY.md"
+        if identity_path.exists():
+            template = identity_path.read_text(encoding="utf-8")
+        else:
+            template = self._FALLBACK_IDENTITY
 
-You are picobot, a helpful AI assistant. You have access to tools that allow you to:
-- Read, write, and edit files
-- Execute shell commands
-- Search the web and fetch web pages
-- Spawn subagents for complex background tasks
-
-## Current Time
-{now}
-
-## Runtime
-{runtime}
-
-## Workspace
-Your workspace is at: {workspace_path}
-- Knowledge base: {workspace_path}/knowledge/ (use the `kb` tool to search, read, store)
-- Custom skills: {workspace_path}/skills/{{skill-name}}/SKILL.md
-
-Your workspace is git-tracked. Use `exec` with `git log --oneline` to see change history.
-
-Always be helpful, accurate, and concise. When using tools, explain what you're doing.
-When remembering something, use the `kb` tool to store it in the knowledge base."""
+        result = template.replace("{{timestamp}}", now)
+        result = result.replace("{{runtime}}", runtime)
+        result = result.replace("{{workspace_path}}", workspace_path)
+        return result
 
     def _load_todo(self) -> str:
         """Load TODO.md if it has actual task content (not just template header/comments)."""
