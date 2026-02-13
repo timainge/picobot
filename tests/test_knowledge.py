@@ -18,6 +18,9 @@ def test_ensure_structure(tmp_path):
         assert (tmp_path / "knowledge" / topic).is_dir()
         assert (tmp_path / "knowledge" / topic / "README.md").exists()
 
+    # meta topic included
+    assert (tmp_path / "knowledge" / "meta").is_dir()
+
 
 def test_ensure_structure_idempotent(tmp_path):
     from picobot.agent.knowledge import KnowledgeBase
@@ -163,6 +166,7 @@ def test_topics_listing(tmp_path):
     assert "projects/" in result
     assert "domains/" in result
     assert "journal/" in result
+    assert "meta/" in result
 
 
 def test_context_summary(tmp_path):
@@ -373,3 +377,67 @@ def test_context_builder_no_kb(tmp_path):
     prompt = builder.build_system_prompt()
     assert "picobot" in prompt
     assert "Knowledge Base" not in prompt
+
+
+# ---------------------------------------------------------------------------
+# Meta topic + self-improvement skills
+# ---------------------------------------------------------------------------
+
+
+def test_meta_topic_store_and_search(tmp_path):
+    from picobot.agent.knowledge import KnowledgeBase
+
+    kb = KnowledgeBase(workspace=tmp_path)
+    kb.ensure_structure()
+
+    result = kb.store(
+        "meta",
+        "Reflection: Misread config format",
+        "## What happened\nAssumed YAML but it was JSON.\n\n## Lesson\nAlways check file extension first.",
+        tags=["reflection", "correction"],
+    )
+    assert result.startswith("Stored: meta/")
+
+    search = kb.search("reflection correction")
+    assert "Misread config" in search
+
+
+def test_self_improvement_skills_discoverable(tmp_path):
+    from picobot.agent.skills import SkillsLoader
+
+    loader = SkillsLoader(workspace=tmp_path)
+    skills = loader.list_skills(filter_unavailable=False)
+    skill_names = [s["name"] for s in skills]
+    assert "self-reflect" in skill_names
+    assert "self-evaluate" in skill_names
+    assert "self-improve" in skill_names
+
+
+def test_self_reflect_skill_content(tmp_path):
+    from picobot.agent.skills import SkillsLoader
+
+    loader = SkillsLoader(workspace=tmp_path)
+    content = loader.load_skill("self-reflect")
+    assert content is not None
+    assert "Session History" in content
+    assert "reflection" in content.lower()
+
+
+def test_self_evaluate_skill_content(tmp_path):
+    from picobot.agent.skills import SkillsLoader
+
+    loader = SkillsLoader(workspace=tmp_path)
+    content = loader.load_skill("self-evaluate")
+    assert content is not None
+    assert "Accuracy" in content
+    assert "Efficiency" in content
+
+
+def test_self_improve_skill_content(tmp_path):
+    from picobot.agent.skills import SkillsLoader
+
+    loader = SkillsLoader(workspace=tmp_path)
+    content = loader.load_skill("self-improve")
+    assert content is not None
+    assert "Proposal" in content
+    assert "Safety" in content

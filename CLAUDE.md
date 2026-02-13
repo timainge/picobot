@@ -6,7 +6,7 @@ Research fork of HKUDS/nanobot focused on agent loop reliability and knowledge a
 
 ```
 uv pip install -e ".[dev]"   # install (use uv, not pip)
-pytest tests/ -v              # run tests (52 tests)
+pytest tests/ -v              # run tests (71 tests)
 ruff check picobot/ tests/    # lint
 ruff check --fix picobot/     # auto-fix lint issues
 picobot onboard               # init config + workspace
@@ -54,4 +54,4 @@ The `kb` tool is the agent's persistent memory. No legacy `memory.py` — KB is 
 
 ## Phase Status
 
-See ROADMAP.md for details. Phases 1, 1.5, 2 done. Phases 3-5 TODO.
+See ROADMAP.md for details. Phases 1, 1.5, 2, 3 done. Phases 4-5 TODO.

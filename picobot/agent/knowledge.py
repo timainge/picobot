@@ -17,7 +17,7 @@ class KnowledgeBase:
     Two-phase search: frontmatter tags/title first, full-text fallback.
     """
 
-    DEFAULT_TOPICS = ["self", "user", "projects", "domains", "journal"]
+    DEFAULT_TOPICS = ["self", "user", "projects", "domains", "journal", "meta"]
 
     def __init__(self, base_path: Path | None = None, workspace: Path | None = None):
         if base_path:
@@ -355,6 +355,7 @@ Your structured memory. Use the `kb` tool to search, read, and store knowledge.
 | projects/ | Project-specific knowledge, architectures, decisions |
 | domains/ | Domain expertise, technical references, patterns |
 | journal/ | Daily observations, reflections, open questions |
+| meta/ | Self-improvement: reflections, evaluations, proposals |
 
 ## Quick Reference
 
@@ -375,6 +376,7 @@ Your structured memory. Use the `kb` tool to search, read, and store knowledge.
             "projects": "Project-specific knowledge: architectures, key decisions, file structures, and conventions.",
             "domains": "Domain expertise: technical references, patterns, best practices, and learned techniques.",
             "journal": "Daily observations, reflections, open questions, and things to revisit.",
+            "meta": "Self-improvement: reflections on past interactions, performance evaluations, and improvement proposals.",
         }
         desc = descriptions.get(topic, f"Knowledge entries for the {topic} topic.")
 
