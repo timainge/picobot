@@ -50,7 +50,8 @@ picobot agent   # interactive REPL
 
 | Command | Description |
 |---------|-------------|
-| `picobot onboard` | Initialize config and workspace |
+| `picobot init` | Initialize config, workspace, and knowledge base |
+| `picobot wipe` | Delete workspace and re-initialize fresh (preserves config) |
 | `picobot agent` | Interactive chat mode |
 | `picobot agent -m "..."` | Single message mode |
 | `picobot agent --logs` | Show runtime logs |

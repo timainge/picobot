@@ -6,11 +6,13 @@ Research fork of HKUDS/nanobot focused on agent loop reliability and knowledge a
 
 ```
 uv pip install -e ".[dev]"   # install (use uv, not pip)
-pytest tests/ -v              # run tests (71 tests)
+pytest tests/ -v              # run tests (86 tests)
 ruff check picobot/ tests/    # lint
 ruff check --fix picobot/     # auto-fix lint issues
-picobot onboard               # init config + workspace
+picobot init                  # init config + workspace + KB
+picobot wipe                  # delete workspace + re-init fresh
 picobot agent -m "hello"      # single message
+picobot agent --stream --show-tools  # stream + tool visibility
 picobot agent                  # interactive REPL
 ```
 

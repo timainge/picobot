@@ -188,13 +188,12 @@ def main(
 
 
 # ============================================================================
-# Onboard / Setup
+# Init / Wipe
 # ============================================================================
 
 
-@app.command()
-def onboard():
-    """Initialize picobot configuration and workspace."""
+def _do_init():
+    """Shared init logic: create config, workspace, KB, heartbeat."""
     from picobot.config.loader import get_config_path, save_config
     from picobot.config.schema import Config
     from picobot.utils.helpers import get_workspace_path
@@ -211,7 +210,7 @@ def onboard():
     console.print(f"[green]✓[/green] Created config at {config_path}")
 
     workspace = get_workspace_path()
-    console.print(f"[green]✓[/green] Created workspace at {workspace}")
+    console.print(f"[green]✓[/green] Workspace at {workspace}")
 
     _create_workspace_templates(workspace)
     _seed_heartbeat_job()
@@ -220,6 +219,42 @@ def onboard():
     console.print("\nNext steps:")
     console.print("  1. Add your API key to [cyan]~/.picobot/config.json[/cyan]")
     console.print("  2. Chat: [cyan]picobot agent -m \"Hello!\"[/cyan]")
+
+
+@app.command()
+def init():
+    """Initialize picobot configuration, workspace, and knowledge base."""
+    _do_init()
+
+
+
+@app.command()
+def wipe():
+    """Delete workspace and re-initialize from scratch. Config is preserved."""
+    import shutil
+
+    from picobot.config.loader import get_config_path
+    from picobot.utils.helpers import get_workspace_path
+
+    workspace = get_workspace_path()
+    config_path = get_config_path()
+
+    if not workspace.exists():
+        console.print("[yellow]No workspace to wipe.[/yellow]")
+        raise typer.Exit()
+
+    console.print(f"This will delete [bold]{workspace}[/bold] and all its contents.")
+    console.print(f"Config at [cyan]{config_path}[/cyan] will be preserved.")
+    if not typer.confirm("Continue?"):
+        raise typer.Exit()
+
+    shutil.rmtree(workspace)
+    console.print(f"[green]✓[/green] Deleted {workspace}")
+
+    # Re-create fresh workspace + KB
+    _create_workspace_templates(workspace)
+    _seed_heartbeat_job()
+    console.print(f"[green]✓[/green] Re-initialized fresh workspace at {workspace}")
 
 
 def _create_workspace_templates(workspace: Path):
@@ -281,6 +316,7 @@ If this file has no tasks (only headers and comments), the agent will skip the h
 <!-- Move completed tasks here or delete them -->
 """
 
+    workspace.mkdir(parents=True, exist_ok=True)
     for filename, content in templates.items():
         file_path = workspace / filename
         if not file_path.exists():
