@@ -315,6 +315,12 @@ Information about the user goes here.
 """,
     }
 
+    templates["TODO.md"] = """# TODOs
+
+<!-- picobot uses this file to track longer-running or sequential tasks. -->
+<!-- Each task gets a heading with checkbox items underneath. -->
+"""
+
     templates["HEARTBEAT.md"] = """# Heartbeat Tasks
 
 This file is checked periodically by your picobot agent.
@@ -433,6 +439,7 @@ def agent(
         provider=provider,
         workspace=config.workspace_path,
         brave_api_key=config.tools.web.search.api_key or None,
+        firecrawl_api_key=config.tools.web.firecrawl.api_key or None,
         exec_config=config.tools.exec,
         restrict_to_workspace=config.tools.restrict_to_workspace,
         allow_paths=config.tools.allow_paths,

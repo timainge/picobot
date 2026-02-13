@@ -50,6 +50,11 @@ class ContextBuilder:
         if kb_context:
             parts.append(f"# Knowledge Base\n\n{kb_context}")
 
+        # Pending TODOs
+        todo_content = self._load_todo()
+        if todo_content:
+            parts.append(f"# Pending TODOs\n\n{todo_content}")
+
         # Skills - progressive loading
         # 1. Always-loaded skills: include full content
         always_skills = self.skills.get_always_skills()
@@ -99,6 +104,19 @@ Your workspace is at: {workspace_path}
 
 Always be helpful, accurate, and concise. When using tools, explain what you're doing.
 When remembering something, use the `kb` tool to store it in the knowledge base."""
+
+    def _load_todo(self) -> str:
+        """Load TODO.md if it has actual task content (not just template header/comments)."""
+        todo_path = self.workspace / "TODO.md"
+        if not todo_path.exists():
+            return ""
+        content = todo_path.read_text(encoding="utf-8")
+        # Strip lines that are blank, comments, or the top-level heading
+        for line in content.splitlines():
+            stripped = line.strip()
+            if stripped and not stripped.startswith("#") and not stripped.startswith("<!--"):
+                return content
+        return ""
 
     def _load_bootstrap_files(self) -> str:
         """Load all bootstrap files from workspace."""
