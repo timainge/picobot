@@ -50,6 +50,7 @@ class AgentLoop:
         restrict_to_workspace: bool = False,
         allow_paths: list[str] | None = None,
         block_paths: list[str] | None = None,
+        firecrawl_api_key: str | None = None,
         session_manager: SessionManager | None = None,
         cron_service: Any = None,
     ):
@@ -63,6 +64,7 @@ class AgentLoop:
         self.restrict_to_workspace = restrict_to_workspace
         self.allow_paths = allow_paths or []
         self.block_paths = block_paths or []
+        self.firecrawl_api_key = firecrawl_api_key
         self.cron_service = cron_service
 
         self.path_guard = PathGuard(
@@ -103,6 +105,11 @@ class AgentLoop:
 
         self.tools.register(WebSearchTool(api_key=self.brave_api_key))
         self.tools.register(WebFetchTool())
+
+        if self.firecrawl_api_key:
+            from picobot.agent.tools.firecrawl import FirecrawlScrapeTool, FirecrawlSearchTool
+            self.tools.register(FirecrawlScrapeTool(api_key=self.firecrawl_api_key))
+            self.tools.register(FirecrawlSearchTool(api_key=self.firecrawl_api_key))
 
         spawn_tool = SpawnTool(manager=self.subagents)
         self.tools.register(spawn_tool)

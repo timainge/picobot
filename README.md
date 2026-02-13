@@ -150,6 +150,7 @@ Config file: `~/.picobot/config.json`
 | `agents.defaults` | `model`, `maxToolIterations` |
 | `tools.exec` | `timeout` |
 | `tools.web.search` | `apiKey` (Brave Search, optional) |
+| `tools.web.firecrawl` | `apiKey` (Firecrawl scrape/search, optional) |
 | `tools.restrictToWorkspace` | Sandbox agent to workspace directory |
 | `tools.allowPaths` | Paths allowed outside workspace (when restricted) |
 | `tools.blockPaths` | Paths always denied (block overrides allow) |
