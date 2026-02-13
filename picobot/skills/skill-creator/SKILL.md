@@ -7,6 +7,32 @@ description: Create or update AgentSkills. Use when designing, structuring, or p
 
 This skill provides guidance for creating effective skills.
 
+## Description
+
+This skill provides a comprehensive guide for creating and updating skills for the AI assistant platform, including best practices, steps, and resources necessary for skill development.
+
+## Best Practices
+- **Define Clear Objectives**: Clearly define what the skill should accomplish.
+- **Conciseness and Clarity**: Keep instructions concise and clear.
+- **Modularity and Reusability**: Design skills to be modular and reusable.
+- **Progressive Disclosure**: Manage context efficiently with a three-level loading system.
+- **Appropriate Freedom Levels**: Match instruction specificity to task variability.
+- **Iterative Improvement**: Continuously refine the skill based on feedback.
+
+## Steps for Authoring a New Skill
+1. **Understand the Use Cases**: Gather examples and scenarios for the skill.
+2. **Plan Skill Contents**: Identify necessary scripts, references, and assets.
+3. **Initialize the Skill**: Use a template to create the skill structure.
+4. **Edit and Customize**: Fill in `SKILL.md` with instructions and add resources.
+5. **Package the Skill**: Validate and package the skill for distribution.
+6. **Iterate Based on Feedback**: Make adjustments to optimize the skill.
+
+## Components of a Skill
+- **SKILL.md**: Contains the skill's name, description, and instructions.
+- **Scripts**: Executable code for specific tasks.
+- **References**: Documentation and guides for context.
+- **Assets**: Files used in the output, like templates and icons.
+
 ## About Skills
 
 Skills are modular, self-contained packages that extend the agent's capabilities by providing
