@@ -25,8 +25,8 @@ def test_import_skills():
     from picobot.agent.skills import SkillsLoader  # noqa: F401
 
 
-def test_import_memory():
-    from picobot.agent.memory import MemoryStore  # noqa: F401
+def test_import_knowledge():
+    from picobot.agent.knowledge import KnowledgeBase  # noqa: F401
 
 
 def test_import_provider():
@@ -121,26 +121,22 @@ def test_tool_registry():
 
 
 # ---------------------------------------------------------------------------
-# Memory tests
+# Knowledge base smoke test
 # ---------------------------------------------------------------------------
 
 
-def test_memory_store(tmp_path):
-    from picobot.agent.memory import MemoryStore
+def test_knowledge_base_store_read(tmp_path):
+    from picobot.agent.knowledge import KnowledgeBase
 
-    store = MemoryStore(tmp_path)
+    kb = KnowledgeBase(workspace=tmp_path)
+    kb.ensure_structure()
 
-    # Long-term memory
-    store.write_long_term("Remember this.")
-    assert store.read_long_term() == "Remember this."
+    result = kb.store("user", "Test note", "Some content.", tags=["test"])
+    assert result.startswith("Stored:")
 
-    # Today's notes
-    store.append_today("Note 1")
-    assert "Note 1" in store.read_today()
-    store.append_today("Note 2")
-    content = store.read_today()
-    assert "Note 1" in content
-    assert "Note 2" in content
+    path = result.split("Stored: ")[1]
+    content = kb.read(path)
+    assert "Some content" in content
 
 
 # ---------------------------------------------------------------------------
@@ -201,11 +197,12 @@ def test_skills_loader(tmp_path):
 
 def test_context_builder(tmp_path):
     from picobot.agent.context import ContextBuilder
+    from picobot.agent.knowledge import KnowledgeBase
 
     # Create workspace structure
-    (tmp_path / "memory").mkdir()
     (tmp_path / "skills").mkdir()
     (tmp_path / "AGENTS.md").write_text("# Test Agent")
+    KnowledgeBase(workspace=tmp_path).ensure_structure()
 
     builder = ContextBuilder(tmp_path)
     prompt = builder.build_system_prompt()
@@ -216,7 +213,6 @@ def test_context_builder(tmp_path):
 def test_build_messages(tmp_path):
     from picobot.agent.context import ContextBuilder
 
-    (tmp_path / "memory").mkdir()
     (tmp_path / "skills").mkdir()
 
     builder = ContextBuilder(tmp_path)

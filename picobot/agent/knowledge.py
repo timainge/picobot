@@ -1,0 +1,399 @@
+"""Progressive knowledge base for structured agent memory."""
+
+import re
+from datetime import datetime
+from pathlib import Path
+
+import yaml
+
+from picobot.utils.helpers import ensure_dir, safe_filename
+
+
+class KnowledgeBase:
+    """
+    Structured, searchable knowledge tree.
+
+    Uses README.md files as indexes and YAML frontmatter for metadata.
+    Two-phase search: frontmatter tags/title first, full-text fallback.
+    """
+
+    DEFAULT_TOPICS = ["self", "user", "projects", "domains", "journal"]
+
+    def __init__(self, base_path: Path | None = None, workspace: Path | None = None):
+        if base_path:
+            self.base = Path(base_path)
+        elif workspace:
+            self.base = Path(workspace) / "knowledge"
+        else:
+            raise ValueError("Either base_path or workspace must be provided")
+
+    # ------------------------------------------------------------------
+    # Public API
+    # ------------------------------------------------------------------
+
+    def read(self, path: str) -> str:
+        """Read a file from the knowledge base by relative path."""
+        target = (self.base / path).resolve()
+        if not str(target).startswith(str(self.base.resolve())):
+            return "Error: path escapes knowledge base"
+        if not target.exists():
+            return f"Error: not found: {path}"
+        return target.read_text(encoding="utf-8")
+
+    def store(self, topic: str, title: str, content: str, tags: list[str] | None = None) -> str:
+        """
+        Store a new entry in the knowledge base.
+
+        Checks for duplicates first. If found, returns them as a warning.
+        Otherwise, renders the topic template and writes the file.
+        """
+        topic_dir = self.base / topic
+        if not topic_dir.is_dir():
+            return f"Error: unknown topic '{topic}'. Use topics() to list available topics."
+
+        # Check for duplicates
+        dupes = self._find_duplicates(topic, title, content)
+        if dupes:
+            lines = ["Possible duplicates found (not stored):"]
+            for d in dupes:
+                lines.append(f"  - {d['path']}: {d['title']} (similarity: {d['score']:.0%})")
+            lines.append("To store anyway, modify the title or content to be more distinct.")
+            return "\n".join(lines)
+
+        # Build frontmatter
+        now = datetime.now().isoformat(timespec="seconds")
+        tag_list = tags or []
+        frontmatter = {
+            "title": title,
+            "topic": topic,
+            "tags": tag_list,
+            "created": now,
+            "updated": now,
+            "related": [],
+        }
+
+        # Try to render from topic README template
+        body = self._render_from_template(topic, title=title, content=content, tags=tag_list, now=now)
+        if not body:
+            # Fallback: construct manually
+            fm_str = yaml.dump(frontmatter, default_flow_style=False, sort_keys=False).strip()
+            body = f"---\n{fm_str}\n---\n\n# {title}\n\n{content}\n"
+
+        # Write file
+        filename = safe_filename(title.lower().replace(" ", "-")) + ".md"
+        file_path = topic_dir / filename
+
+        # Avoid overwriting existing files
+        if file_path.exists():
+            base_name = file_path.stem
+            counter = 2
+            while file_path.exists():
+                file_path = topic_dir / f"{base_name}-{counter}.md"
+                counter += 1
+
+        file_path.write_text(body, encoding="utf-8")
+        rel_path = file_path.relative_to(self.base)
+        return f"Stored: {rel_path}"
+
+    def search(self, query: str, topic: str | None = None) -> str:
+        """
+        Search the knowledge base. Two-phase: frontmatter first, then full-text.
+
+        Returns up to 10 results.
+        """
+        results = self._search_frontmatter(query, topic)
+
+        if len(results) < 3:
+            fulltext = self._search_fulltext(query, topic)
+            # Merge, avoiding duplicates
+            seen = {r["path"] for r in results}
+            for r in fulltext:
+                if r["path"] not in seen:
+                    results.append(r)
+                    seen.add(r["path"])
+
+        results = results[:10]
+
+        if not results:
+            return "No results found."
+
+        lines = [f"Found {len(results)} result(s):\n"]
+        for r in results:
+            tags_str = ", ".join(r.get("tags", []))
+            lines.append(f"- **{r['title']}** ({r['path']})")
+            if tags_str:
+                lines.append(f"  Tags: {tags_str}")
+            if r.get("snippet"):
+                lines.append(f"  {r['snippet'][:150]}")
+        return "\n".join(lines)
+
+    def topics(self) -> str:
+        """List all topics in the knowledge base."""
+        if not self.base.exists():
+            return "Knowledge base not initialized. Run `picobot onboard` first."
+
+        lines = ["Topics:\n"]
+        for item in sorted(self.base.iterdir()):
+            if item.is_dir() and not item.name.startswith("."):
+                entry_count = len(self._list_entries(item.name))
+                lines.append(f"- {item.name}/ ({entry_count} entries)")
+        return "\n".join(lines)
+
+    def get_context_summary(self) -> str:
+        """Return root README.md content for inclusion in system prompt."""
+        readme = self.base / "README.md"
+        if readme.exists():
+            return readme.read_text(encoding="utf-8")
+        return ""
+
+    def ensure_structure(self) -> None:
+        """Create default directories and README.md files."""
+        ensure_dir(self.base)
+
+        # Root README
+        root_readme = self.base / "README.md"
+        if not root_readme.exists():
+            root_readme.write_text(self._root_readme_content(), encoding="utf-8")
+
+        # Per-topic directories + READMEs
+        for topic in self.DEFAULT_TOPICS:
+            topic_dir = ensure_dir(self.base / topic)
+            readme = topic_dir / "README.md"
+            if not readme.exists():
+                readme.write_text(self._topic_readme_content(topic), encoding="utf-8")
+
+    # ------------------------------------------------------------------
+    # Internal: parsing
+    # ------------------------------------------------------------------
+
+    def _parse_frontmatter(self, content: str) -> tuple[dict, str]:
+        """Parse YAML frontmatter from markdown content."""
+        match = re.match(r"^---\n(.*?)\n---\n?(.*)", content, re.DOTALL)
+        if not match:
+            return {}, content
+        try:
+            fm = yaml.safe_load(match.group(1)) or {}
+        except yaml.YAMLError:
+            fm = {}
+        return fm, match.group(2).strip()
+
+    def _render_template(self, template: str, variables: dict) -> str:
+        """Render a Handlebars-style template with {{var}} replacement."""
+        def replacer(m):
+            key = m.group(1).strip()
+            val = variables.get(key, m.group(0))
+            if isinstance(val, list):
+                return ", ".join(str(v) for v in val)
+            return str(val)
+        return re.sub(r"\{\{(\w+)\}\}", replacer, template)
+
+    def _render_from_template(self, topic: str, **variables) -> str | None:
+        """Try to render an entry using the topic README's write template."""
+        readme_path = self.base / topic / "README.md"
+        if not readme_path.exists():
+            return None
+
+        readme = readme_path.read_text(encoding="utf-8")
+
+        # Extract template from code block after "## Write Template"
+        match = re.search(
+            r"## Write Template\s*\n```\s*\n(.*?)```",
+            readme,
+            re.DOTALL,
+        )
+        if not match:
+            return None
+
+        template = match.group(1)
+        return self._render_template(template, variables)
+
+    # ------------------------------------------------------------------
+    # Internal: search
+    # ------------------------------------------------------------------
+
+    def _search_frontmatter(self, query: str, topic: str | None = None) -> list[dict]:
+        """Phase 1: search by frontmatter title and tags."""
+        terms = self._query_terms(query)
+        if not terms:
+            return []
+
+        results = []
+        for entry_path in self._iter_entries(topic):
+            content = entry_path.read_text(encoding="utf-8")
+            fm, _ = self._parse_frontmatter(content)
+            if not fm:
+                continue
+
+            title = fm.get("title", "").lower()
+            tags = [t.lower() for t in fm.get("tags", [])]
+            searchable = title.split() + tags
+
+            overlap = sum(1 for t in terms if any(t in w for w in searchable))
+            if overlap > 0:
+                score = overlap / len(terms)
+                rel_path = str(entry_path.relative_to(self.base))
+                results.append({
+                    "path": rel_path,
+                    "title": fm.get("title", entry_path.stem),
+                    "tags": fm.get("tags", []),
+                    "score": score,
+                    "snippet": "",
+                })
+
+        results.sort(key=lambda r: r["score"], reverse=True)
+        return results
+
+    def _search_fulltext(self, query: str, topic: str | None = None) -> list[dict]:
+        """Phase 2: case-insensitive substring search on file bodies."""
+        terms = self._query_terms(query)
+        if not terms:
+            return []
+
+        results = []
+        for entry_path in self._iter_entries(topic):
+            content = entry_path.read_text(encoding="utf-8")
+            fm, body = self._parse_frontmatter(content)
+            body_lower = body.lower()
+
+            overlap = sum(1 for t in terms if t in body_lower)
+            if overlap > 0:
+                score = overlap / len(terms)
+                rel_path = str(entry_path.relative_to(self.base))
+                # Extract snippet around first match
+                snippet = ""
+                for t in terms:
+                    idx = body_lower.find(t)
+                    if idx >= 0:
+                        start = max(0, idx - 40)
+                        end = min(len(body), idx + 60)
+                        snippet = "..." + body[start:end].strip() + "..."
+                        break
+
+                results.append({
+                    "path": rel_path,
+                    "title": fm.get("title", entry_path.stem),
+                    "tags": fm.get("tags", []),
+                    "score": score,
+                    "snippet": snippet,
+                })
+
+        results.sort(key=lambda r: r["score"], reverse=True)
+        return results
+
+    def _find_duplicates(self, topic: str, title: str, content: str) -> list[dict]:
+        """Check for duplicate entries by title and content similarity."""
+        title_words = set(title.lower().split())
+        content_words = set(content.lower().split())
+        dupes = []
+
+        for entry_path in self._list_entries(topic):
+            entry_content = entry_path.read_text(encoding="utf-8")
+            fm, body = self._parse_frontmatter(entry_content)
+
+            # Title similarity: >60% word overlap
+            existing_title_words = set(fm.get("title", "").lower().split())
+            if existing_title_words and title_words:
+                title_overlap = len(title_words & existing_title_words) / max(len(title_words), len(existing_title_words))
+            else:
+                title_overlap = 0.0
+
+            # Content similarity: >70% shared words
+            existing_content_words = set(body.lower().split())
+            if existing_content_words and content_words:
+                content_overlap = len(content_words & existing_content_words) / max(len(content_words), len(existing_content_words))
+            else:
+                content_overlap = 0.0
+
+            if title_overlap > 0.6 or content_overlap > 0.7:
+                score = max(title_overlap, content_overlap)
+                rel_path = str(entry_path.relative_to(self.base))
+                dupes.append({
+                    "path": rel_path,
+                    "title": fm.get("title", entry_path.stem),
+                    "score": score,
+                })
+
+        return dupes
+
+    def _list_entries(self, topic: str) -> list[Path]:
+        """List all .md files in a topic, excluding README.md."""
+        topic_dir = self.base / topic
+        if not topic_dir.is_dir():
+            return []
+        return [f for f in topic_dir.glob("*.md") if f.name != "README.md"]
+
+    def _iter_entries(self, topic: str | None = None) -> list[Path]:
+        """Iterate over entries, optionally scoped to a topic."""
+        if topic:
+            return self._list_entries(topic)
+
+        entries = []
+        for item in self.base.iterdir():
+            if item.is_dir() and not item.name.startswith("."):
+                entries.extend(self._list_entries(item.name))
+        return entries
+
+    def _query_terms(self, query: str) -> list[str]:
+        """Split query into lowercase search terms."""
+        return [t for t in query.lower().split() if len(t) >= 2]
+
+    # ------------------------------------------------------------------
+    # Internal: template content
+    # ------------------------------------------------------------------
+
+    def _root_readme_content(self) -> str:
+        return """# Knowledge Base
+
+Your structured memory. Use the `kb` tool to search, read, and store knowledge.
+
+## Topics
+
+| Topic | Description |
+|-------|-------------|
+| self/ | Your identity, capabilities, personality, goals |
+| user/ | User preferences, context, working style |
+| projects/ | Project-specific knowledge, architectures, decisions |
+| domains/ | Domain expertise, technical references, patterns |
+| journal/ | Daily observations, reflections, open questions |
+
+## Quick Reference
+
+| Action | Example |
+|--------|---------|
+| Search | `kb(action="search", query="user preferences")` |
+| Read   | `kb(action="read", path="user/dark-mode.md")` |
+| Store  | `kb(action="store", topic="user", title="Prefers dark mode", content="...", tags=["preference", "ui"])` |
+| Topics | `kb(action="topics")` |
+
+**Always search before storing** to avoid duplicates.
+"""
+
+    def _topic_readme_content(self, topic: str) -> str:
+        descriptions = {
+            "self": "Knowledge about yourself: identity, capabilities, personality, goals, and learned behaviors.",
+            "user": "Information about the user: preferences, communication style, context, and working patterns.",
+            "projects": "Project-specific knowledge: architectures, key decisions, file structures, and conventions.",
+            "domains": "Domain expertise: technical references, patterns, best practices, and learned techniques.",
+            "journal": "Daily observations, reflections, open questions, and things to revisit.",
+        }
+        desc = descriptions.get(topic, f"Knowledge entries for the {topic} topic.")
+
+        return f"""# {topic.title()}
+
+{desc}
+
+## Write Template
+```
+---
+title: "{{{{title}}}}"
+topic: {topic}
+tags: [{{{{tags}}}}]
+created: {{{{now}}}}
+updated: {{{{now}}}}
+---
+
+# {{{{title}}}}
+
+{{{{content}}}}
+```
+"""

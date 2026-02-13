@@ -10,6 +10,7 @@ from picobot.agent.context import ContextBuilder
 from picobot.agent.subagent import SubagentManager
 from picobot.agent.tools.cron import CronTool
 from picobot.agent.tools.filesystem import EditFileTool, ListDirTool, ReadFileTool, WriteFileTool
+from picobot.agent.tools.knowledge import KBTool
 from picobot.agent.tools.registry import ToolRegistry
 from picobot.agent.tools.shell import ExecTool
 from picobot.agent.tools.spawn import SpawnTool
@@ -85,6 +86,8 @@ class AgentLoop:
 
         spawn_tool = SpawnTool(manager=self.subagents)
         self.tools.register(spawn_tool)
+
+        self.tools.register(KBTool(workspace=self.workspace))
 
         if self.cron_service:
             self.tools.register(CronTool(cron_service=self.cron_service))

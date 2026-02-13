@@ -239,12 +239,11 @@ If this file has no tasks (only headers and comments), the agent will skip the h
             file_path.write_text(content)
             console.print(f"  [dim]Created {filename}[/dim]")
 
-    memory_dir = workspace / "memory"
-    memory_dir.mkdir(exist_ok=True)
-    memory_file = memory_dir / "MEMORY.md"
-    if not memory_file.exists():
-        memory_file.write_text("# Long-term Memory\n\nImportant information that persists across sessions.\n")
-        console.print("  [dim]Created memory/MEMORY.md[/dim]")
+    # Knowledge base
+    from picobot.agent.knowledge import KnowledgeBase
+    kb = KnowledgeBase(workspace=workspace)
+    kb.ensure_structure()
+    console.print("  [dim]Created knowledge/ directory[/dim]")
 
     skills_dir = workspace / "skills"
     skills_dir.mkdir(exist_ok=True)

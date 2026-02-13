@@ -9,6 +9,7 @@ from typing import Any
 from loguru import logger
 
 from picobot.agent.tools.filesystem import ListDirTool, ReadFileTool, WriteFileTool
+from picobot.agent.tools.knowledge import KBTool
 from picobot.agent.tools.registry import ToolRegistry
 from picobot.agent.tools.shell import ExecTool
 from picobot.agent.tools.web import WebFetchTool, WebSearchTool
@@ -72,6 +73,7 @@ class SubagentManager:
             ))
             tools.register(WebSearchTool(api_key=self.brave_api_key))
             tools.register(WebFetchTool())
+            tools.register(KBTool(workspace=self.workspace))
 
             system_prompt = self._build_subagent_prompt(task)
             messages: list[dict[str, Any]] = [

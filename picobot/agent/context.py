@@ -6,7 +6,7 @@ import platform
 from pathlib import Path
 from typing import Any
 
-from picobot.agent.memory import MemoryStore
+from picobot.agent.knowledge import KnowledgeBase
 from picobot.agent.skills import SkillsLoader
 
 
@@ -22,7 +22,7 @@ class ContextBuilder:
 
     def __init__(self, workspace: Path):
         self.workspace = workspace
-        self.memory = MemoryStore(workspace)
+        self.knowledge = KnowledgeBase(workspace=workspace)
         self.skills = SkillsLoader(workspace)
 
     def build_system_prompt(self, skill_names: list[str] | None = None) -> str:
@@ -45,10 +45,10 @@ class ContextBuilder:
         if bootstrap:
             parts.append(bootstrap)
 
-        # Memory context
-        memory = self.memory.get_memory_context()
-        if memory:
-            parts.append(f"# Memory\n\n{memory}")
+        # Knowledge base context
+        kb_context = self.knowledge.get_context_summary()
+        if kb_context:
+            parts.append(f"# Knowledge Base\n\n{kb_context}")
 
         # Skills - progressive loading
         # 1. Always-loaded skills: include full content
@@ -94,12 +94,11 @@ You are picobot, a helpful AI assistant. You have access to tools that allow you
 
 ## Workspace
 Your workspace is at: {workspace_path}
-- Memory files: {workspace_path}/memory/MEMORY.md
-- Daily notes: {workspace_path}/memory/YYYY-MM-DD.md
+- Knowledge base: {workspace_path}/knowledge/ (use the `kb` tool to search, read, store)
 - Custom skills: {workspace_path}/skills/{{skill-name}}/SKILL.md
 
 Always be helpful, accurate, and concise. When using tools, explain what you're doing.
-When remembering something, write to {workspace_path}/memory/MEMORY.md"""
+When remembering something, use the `kb` tool to store it in the knowledge base."""
 
     def _load_bootstrap_files(self) -> str:
         """Load all bootstrap files from workspace."""
