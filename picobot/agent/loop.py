@@ -11,6 +11,7 @@ from picobot.agent.subagent import SubagentManager
 from picobot.agent.tools.cron import CronTool
 from picobot.agent.tools.filesystem import EditFileTool, ListDirTool, ReadFileTool, WriteFileTool
 from picobot.agent.tools.knowledge import KBTool
+from picobot.agent.tools.pathguard import PathGuard
 from picobot.agent.tools.registry import ToolRegistry
 from picobot.agent.tools.shell import ExecTool
 from picobot.agent.tools.spawn import SpawnTool
@@ -40,6 +41,8 @@ class AgentLoop:
         brave_api_key: str | None = None,
         exec_config: Any = None,
         restrict_to_workspace: bool = False,
+        allow_paths: list[str] | None = None,
+        block_paths: list[str] | None = None,
         session_manager: SessionManager | None = None,
         cron_service: Any = None,
     ):
@@ -51,7 +54,16 @@ class AgentLoop:
         self.brave_api_key = brave_api_key
         self.exec_config = exec_config or ExecToolConfig()
         self.restrict_to_workspace = restrict_to_workspace
+        self.allow_paths = allow_paths or []
+        self.block_paths = block_paths or []
         self.cron_service = cron_service
+
+        self.path_guard = PathGuard(
+            workspace=workspace,
+            restrict_to_workspace=restrict_to_workspace,
+            allow_paths=self.allow_paths,
+            block_paths=self.block_paths,
+        )
 
         self.context = ContextBuilder(workspace)
         self.sessions = session_manager or SessionManager(workspace)
@@ -63,22 +75,23 @@ class AgentLoop:
             brave_api_key=brave_api_key,
             exec_config=self.exec_config,
             restrict_to_workspace=restrict_to_workspace,
+            allow_paths=self.allow_paths,
+            block_paths=self.block_paths,
         )
 
         self._register_default_tools()
 
     def _register_default_tools(self) -> None:
         """Register the default set of tools."""
-        allowed_dir = self.workspace if self.restrict_to_workspace else None
-        self.tools.register(ReadFileTool(allowed_dir=allowed_dir))
-        self.tools.register(WriteFileTool(allowed_dir=allowed_dir))
-        self.tools.register(EditFileTool(allowed_dir=allowed_dir))
-        self.tools.register(ListDirTool(allowed_dir=allowed_dir))
+        self.tools.register(ReadFileTool(guard=self.path_guard))
+        self.tools.register(WriteFileTool(guard=self.path_guard))
+        self.tools.register(EditFileTool(guard=self.path_guard))
+        self.tools.register(ListDirTool(guard=self.path_guard))
 
         self.tools.register(ExecTool(
             working_dir=str(self.workspace),
             timeout=self.exec_config.timeout,
-            restrict_to_workspace=self.restrict_to_workspace,
+            path_guard=self.path_guard,
         ))
 
         self.tools.register(WebSearchTool(api_key=self.brave_api_key))

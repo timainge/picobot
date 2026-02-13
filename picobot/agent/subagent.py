@@ -10,6 +10,7 @@ from loguru import logger
 
 from picobot.agent.tools.filesystem import ListDirTool, ReadFileTool, WriteFileTool
 from picobot.agent.tools.knowledge import KBTool
+from picobot.agent.tools.pathguard import PathGuard
 from picobot.agent.tools.registry import ToolRegistry
 from picobot.agent.tools.shell import ExecTool
 from picobot.agent.tools.web import WebFetchTool, WebSearchTool
@@ -32,6 +33,8 @@ class SubagentManager:
         brave_api_key: str | None = None,
         exec_config: Any = None,
         restrict_to_workspace: bool = False,
+        allow_paths: list[str] | None = None,
+        block_paths: list[str] | None = None,
     ):
         from picobot.config.schema import ExecToolConfig
         self.provider = provider
@@ -40,6 +43,8 @@ class SubagentManager:
         self.brave_api_key = brave_api_key
         self.exec_config = exec_config or ExecToolConfig()
         self.restrict_to_workspace = restrict_to_workspace
+        self.allow_paths = allow_paths or []
+        self.block_paths = block_paths or []
         self._running_tasks: dict[str, asyncio.Task[None]] = {}
 
     async def spawn(self, task: str, label: str | None = None) -> str:
@@ -61,15 +66,20 @@ class SubagentManager:
         logger.info(f"Subagent [{task_id}] starting: {label}")
 
         try:
+            guard = PathGuard(
+                workspace=self.workspace,
+                restrict_to_workspace=self.restrict_to_workspace,
+                allow_paths=self.allow_paths,
+                block_paths=self.block_paths,
+            )
             tools = ToolRegistry()
-            allowed_dir = self.workspace if self.restrict_to_workspace else None
-            tools.register(ReadFileTool(allowed_dir=allowed_dir))
-            tools.register(WriteFileTool(allowed_dir=allowed_dir))
-            tools.register(ListDirTool(allowed_dir=allowed_dir))
+            tools.register(ReadFileTool(guard=guard))
+            tools.register(WriteFileTool(guard=guard))
+            tools.register(ListDirTool(guard=guard))
             tools.register(ExecTool(
                 working_dir=str(self.workspace),
                 timeout=self.exec_config.timeout,
-                restrict_to_workspace=self.restrict_to_workspace,
+                path_guard=guard,
             ))
             tools.register(WebSearchTool(api_key=self.brave_api_key))
             tools.register(WebFetchTool())

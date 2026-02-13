@@ -53,6 +53,8 @@ class ToolsConfig(BaseModel):
     web: WebToolsConfig = Field(default_factory=WebToolsConfig)
     exec: ExecToolConfig = Field(default_factory=ExecToolConfig)
     restrict_to_workspace: bool = False
+    allow_paths: list[str] = Field(default_factory=list)
+    block_paths: list[str] = Field(default_factory=list)
 
 
 class Config(BaseSettings):

@@ -323,6 +323,8 @@ def agent(
         brave_api_key=config.tools.web.search.api_key or None,
         exec_config=config.tools.exec,
         restrict_to_workspace=config.tools.restrict_to_workspace,
+        allow_paths=config.tools.allow_paths,
+        block_paths=config.tools.block_paths,
         cron_service=cron_service,
     )
 

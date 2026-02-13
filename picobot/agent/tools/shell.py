@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from picobot.agent.tools.base import Tool
+from picobot.agent.tools.pathguard import PathGuard
 
 
 class ExecTool(Tool):
@@ -18,7 +19,7 @@ class ExecTool(Tool):
         working_dir: str | None = None,
         deny_patterns: list[str] | None = None,
         allow_patterns: list[str] | None = None,
-        restrict_to_workspace: bool = False,
+        path_guard: PathGuard | None = None,
     ):
         self.timeout = timeout
         self.working_dir = working_dir
@@ -33,7 +34,7 @@ class ExecTool(Tool):
             r":\(\)\s*\{.*\};\s*:",          # fork bomb
         ]
         self.allow_patterns = allow_patterns or []
-        self.restrict_to_workspace = restrict_to_workspace
+        self.path_guard = path_guard
 
     @property
     def name(self) -> str:
@@ -121,16 +122,11 @@ class ExecTool(Tool):
             if not any(re.search(p, lower) for p in self.allow_patterns):
                 return "Error: Command blocked by safety guard (not in allowlist)"
 
-        if self.restrict_to_workspace:
+        if self.path_guard:
             if "..\\" in cmd or "../" in cmd:
                 return "Error: Command blocked by safety guard (path traversal detected)"
 
-            cwd_path = Path(cwd).resolve()
-
             win_paths = re.findall(r"[A-Za-z]:\\[^\\\"']+", cmd)
-            # Only match absolute paths — avoid false positives on relative
-            # paths like ".venv/bin/python" where "/bin/python" would be
-            # incorrectly extracted by the old pattern.
             posix_paths = re.findall(r"(?:^|[\s|>])(/[^\s\"'>]+)", cmd)
 
             for raw in win_paths + posix_paths:
@@ -138,7 +134,9 @@ class ExecTool(Tool):
                     p = Path(raw.strip()).resolve()
                 except Exception:
                     continue
-                if p.is_absolute() and cwd_path not in p.parents and p != cwd_path:
-                    return "Error: Command blocked by safety guard (path outside working dir)"
+                if p.is_absolute():
+                    error = self.path_guard.check(p)
+                    if error:
+                        return f"Error: Command blocked by safety guard ({error})"
 
         return None
