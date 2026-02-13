@@ -345,8 +345,18 @@ If this file has no tasks (only headers and comments), the agent will skip the h
     kb.ensure_structure()
     console.print("  [dim]Created knowledge/ directory[/dim]")
 
+    # Seed builtin skills into workspace (agent can edit these)
+    import shutil
+
+    from picobot.agent.skills import BUILTIN_SKILLS_DIR
     skills_dir = workspace / "skills"
     skills_dir.mkdir(exist_ok=True)
+    if BUILTIN_SKILLS_DIR.exists():
+        for src in BUILTIN_SKILLS_DIR.iterdir():
+            if src.is_dir() and (src / "SKILL.md").exists():
+                dst = skills_dir / src.name
+                if not dst.exists():
+                    shutil.copytree(src, dst)
 
 
 def _make_provider(config):

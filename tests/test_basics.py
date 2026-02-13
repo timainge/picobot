@@ -181,7 +181,7 @@ def test_skills_loader(tmp_path):
         "---\ndescription: A test skill\n---\n\n# Test Skill\n\nDo the thing."
     )
 
-    loader = SkillsLoader(tmp_path, builtin_skills_dir=tmp_path / "no-builtins")
+    loader = SkillsLoader(tmp_path)
     skills = loader.list_skills(filter_unavailable=False)
     assert len(skills) == 1
     assert skills[0]["name"] == "test-skill"

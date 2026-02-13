@@ -1,6 +1,20 @@
 """Tests for the progressive knowledge base."""
 
+import shutil
+
 import pytest
+
+from picobot.agent.skills import BUILTIN_SKILLS_DIR
+
+
+def _seed_skills(workspace):
+    """Copy builtin skills into workspace/skills/ for tests."""
+    skills_dir = workspace / "skills"
+    skills_dir.mkdir(exist_ok=True)
+    if BUILTIN_SKILLS_DIR.exists():
+        for src in BUILTIN_SKILLS_DIR.iterdir():
+            if src.is_dir() and (src / "SKILL.md").exists():
+                shutil.copytree(src, skills_dir / src.name)
 
 # ---------------------------------------------------------------------------
 # KnowledgeBase core tests
@@ -405,6 +419,7 @@ def test_journal_topic_store_and_search(tmp_path):
 def test_self_improvement_skills_discoverable(tmp_path):
     from picobot.agent.skills import SkillsLoader
 
+    _seed_skills(tmp_path)
     loader = SkillsLoader(workspace=tmp_path)
     skills = loader.list_skills(filter_unavailable=False)
     skill_names = [s["name"] for s in skills]
@@ -416,6 +431,7 @@ def test_self_improvement_skills_discoverable(tmp_path):
 def test_self_reflect_skill_content(tmp_path):
     from picobot.agent.skills import SkillsLoader
 
+    _seed_skills(tmp_path)
     loader = SkillsLoader(workspace=tmp_path)
     content = loader.load_skill("self-reflect")
     assert content is not None
@@ -426,6 +442,7 @@ def test_self_reflect_skill_content(tmp_path):
 def test_self_evaluate_skill_content(tmp_path):
     from picobot.agent.skills import SkillsLoader
 
+    _seed_skills(tmp_path)
     loader = SkillsLoader(workspace=tmp_path)
     content = loader.load_skill("self-evaluate")
     assert content is not None
@@ -436,6 +453,7 @@ def test_self_evaluate_skill_content(tmp_path):
 def test_self_improve_skill_content(tmp_path):
     from picobot.agent.skills import SkillsLoader
 
+    _seed_skills(tmp_path)
     loader = SkillsLoader(workspace=tmp_path)
     content = loader.load_skill("self-improve")
     assert content is not None
