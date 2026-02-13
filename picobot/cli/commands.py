@@ -1,6 +1,7 @@
 """CLI commands for picobot."""
 
 import asyncio
+import json
 import os
 import select
 import signal
@@ -17,6 +18,14 @@ from rich.markdown import Markdown
 from rich.text import Text
 
 from picobot import __logo__, __version__
+from picobot.agent.events import (
+    EventCallback,
+    LoopEvent,
+    ReasoningDelta,
+    TextDelta,
+    ToolCallDone,
+    ToolCallStart,
+)
 
 app = typer.Typer(
     name="picobot",
@@ -104,6 +113,45 @@ def _print_agent_response(response: str, render_markdown: bool) -> None:
     console.print(f"[cyan]{__logo__} picobot[/cyan]")
     console.print(body)
     console.print()
+
+
+def _make_event_handler(show_tools: bool, stream: bool) -> EventCallback:
+    """Build an event callback for the agent loop, or None if no display features are active."""
+    if not show_tools and not stream:
+        return None
+
+    _started_streaming = False
+
+    async def handler(event: LoopEvent) -> None:
+        nonlocal _started_streaming
+
+        if isinstance(event, TextDelta) and stream:
+            if not _started_streaming:
+                console.print(f"\n[cyan]{__logo__} picobot[/cyan]")
+                _started_streaming = True
+            console.print(Text(event.text), end="")
+
+        elif isinstance(event, ReasoningDelta) and stream:
+            if not _started_streaming:
+                console.print(f"\n[cyan]{__logo__} picobot[/cyan]")
+                _started_streaming = True
+            console.print(Text(event.text, style="dim italic"), end="")
+
+        elif isinstance(event, ToolCallStart) and show_tools:
+            args_preview = json.dumps(event.arguments, ensure_ascii=False)
+            if len(args_preview) > 200:
+                args_preview = args_preview[:200] + "..."
+            console.print(f"  [dim]> {event.name}({args_preview})[/dim]")
+
+        elif isinstance(event, ToolCallDone) and show_tools:
+            result_preview = event.result
+            if len(result_preview) > 300:
+                result_preview = result_preview[:300] + "..."
+            # Collapse to single line for compact display
+            result_preview = result_preview.replace("\n", " ")
+            console.print(f"  [dim]  = {result_preview}[/dim]")
+
+    return handler
 
 
 def _is_exit_command(command: str) -> bool:
@@ -301,6 +349,8 @@ def agent(
     session_id: str = typer.Option("cli:default", "--session", "-s", help="Session ID"),
     markdown: bool = typer.Option(True, "--markdown/--no-markdown", help="Render Markdown"),
     logs: bool = typer.Option(False, "--logs/--no-logs", help="Show runtime logs"),
+    show_tools: bool = typer.Option(False, "--show-tools/--no-show-tools", help="Show tool calls inline"),
+    stream: bool = typer.Option(False, "--stream/--no-stream", help="Stream LLM output"),
 ):
     """Interact with the agent directly."""
     from loguru import logger
@@ -328,19 +378,32 @@ def agent(
         cron_service=cron_service,
     )
 
+    on_event = _make_event_handler(show_tools, stream)
+
     def _thinking_ctx():
-        if logs:
+        if logs or stream or on_event:
             from contextlib import nullcontext
             return nullcontext()
         return console.status("[dim]picobot is thinking...[/dim]", spinner="dots")
 
-    if message:
-        async def run_once():
+    async def _run_turn(user_input: str) -> None:
+        """Run one agent turn with appropriate display."""
+        if on_event:
             with _thinking_ctx():
-                response = await agent_loop.process_direct(message, session_id)
+                response = await agent_loop.process_direct(user_input, session_id, on_event=on_event)
+            if stream:
+                # Text was already streamed — just add a trailing newline
+                console.print()
+            else:
+                # show-tools only, no streaming — still need to print the response
+                _print_agent_response(response, render_markdown=markdown)
+        else:
+            with _thinking_ctx():
+                response = await agent_loop.process_direct(user_input, session_id)
             _print_agent_response(response, render_markdown=markdown)
 
-        asyncio.run(run_once())
+    if message:
+        asyncio.run(_run_turn(message))
     else:
         _init_prompt_session()
         console.print(f"{__logo__} Interactive mode (type [bold]exit[/bold] or [bold]Ctrl+C[/bold] to quit)\n")
@@ -375,9 +438,7 @@ def agent(
                             console.print("\nGoodbye!")
                             break
 
-                        with _thinking_ctx():
-                            response = await agent_loop.process_direct(user_input, session_id)
-                        _print_agent_response(response, render_markdown=markdown)
+                        await _run_turn(user_input)
                     except KeyboardInterrupt:
                         _restore_terminal()
                         console.print("\nGoodbye!")

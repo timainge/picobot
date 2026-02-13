@@ -7,6 +7,13 @@ from typing import Any
 from loguru import logger
 
 from picobot.agent.context import ContextBuilder
+from picobot.agent.events import (
+    EventCallback,
+    ReasoningDelta,
+    TextDelta,
+    ToolCallDone,
+    ToolCallStart,
+)
 from picobot.agent.subagent import SubagentManager
 from picobot.agent.tools.cron import CronTool
 from picobot.agent.tools.filesystem import EditFileTool, ListDirTool, ReadFileTool, WriteFileTool
@@ -16,7 +23,7 @@ from picobot.agent.tools.registry import ToolRegistry
 from picobot.agent.tools.shell import ExecTool
 from picobot.agent.tools.spawn import SpawnTool
 from picobot.agent.tools.web import WebFetchTool, WebSearchTool
-from picobot.providers.base import LLMProvider
+from picobot.providers.base import LLMProvider, LLMResponse, ToolCallRequest
 from picobot.session.manager import SessionManager
 
 
@@ -105,15 +112,112 @@ class AgentLoop:
         if self.cron_service:
             self.tools.register(CronTool(cron_service=self.cron_service))
 
+    async def _stream_turn(
+        self,
+        messages: list[dict[str, Any]],
+        on_event: EventCallback,
+    ) -> LLMResponse:
+        """
+        Stream one LLM turn, emitting events and returning the accumulated LLMResponse.
+
+        Falls back to non-streaming chat() if the provider doesn't support streaming.
+        """
+        content_parts: list[str] = []
+        reasoning_parts: list[str] = []
+        tool_calls_by_index: dict[int, dict[str, str]] = {}
+        finish_reason = "stop"
+
+        try:
+            stream = self.provider.chat_stream(
+                messages=messages,
+                tools=self.tools.get_definitions(),
+                model=self.model,
+            )
+            async for chunk in stream:
+                if not chunk.choices:
+                    continue
+                choice = chunk.choices[0]
+                delta = choice.delta
+
+                # Text content
+                if getattr(delta, "content", None):
+                    content_parts.append(delta.content)
+                    await on_event(TextDelta(text=delta.content))
+
+                # Reasoning content (DeepSeek-R1, Kimi, etc.)
+                rc = getattr(delta, "reasoning_content", None)
+                if rc:
+                    reasoning_parts.append(rc)
+                    await on_event(ReasoningDelta(text=rc))
+
+                # Tool call deltas (OpenAI streaming format: indexed)
+                if getattr(delta, "tool_calls", None):
+                    for tc_delta in delta.tool_calls:
+                        idx = tc_delta.index
+                        if idx not in tool_calls_by_index:
+                            tool_calls_by_index[idx] = {
+                                "id": "",
+                                "name": "",
+                                "arguments": "",
+                            }
+                        entry = tool_calls_by_index[idx]
+                        if tc_delta.id:
+                            entry["id"] = tc_delta.id
+                        if getattr(tc_delta, "function", None):
+                            if tc_delta.function.name:
+                                entry["name"] = tc_delta.function.name
+                            if tc_delta.function.arguments:
+                                entry["arguments"] += tc_delta.function.arguments
+
+                if choice.finish_reason:
+                    finish_reason = choice.finish_reason
+
+        except NotImplementedError:
+            # Provider doesn't support streaming — fall back to non-streaming
+            response = await self.provider.chat(
+                messages=messages,
+                tools=self.tools.get_definitions(),
+                model=self.model,
+            )
+            if response.reasoning_content:
+                await on_event(ReasoningDelta(text=response.reasoning_content))
+            if response.content:
+                await on_event(TextDelta(text=response.content))
+            return response
+
+        # Assemble tool call requests from accumulated deltas
+        tool_call_requests = []
+        for idx in sorted(tool_calls_by_index):
+            entry = tool_calls_by_index[idx]
+            args_str = entry["arguments"]
+            try:
+                args = json.loads(args_str) if args_str else {}
+            except json.JSONDecodeError:
+                args = {"raw": args_str}
+            tool_call_requests.append(ToolCallRequest(
+                id=entry["id"],
+                name=entry["name"],
+                arguments=args,
+            ))
+
+        return LLMResponse(
+            content="".join(content_parts) or None,
+            tool_calls=tool_call_requests,
+            finish_reason=finish_reason,
+            reasoning_content="".join(reasoning_parts) or None,
+        )
+
     async def process_direct(
         self,
         content: str,
         session_key: str = "cli:direct",
+        on_event: EventCallback = None,
     ) -> str:
         """
         Process a message and return the response.
 
         This is the primary interface for CLI and programmatic usage.
+        Pass on_event to receive streaming text, reasoning, and tool call events.
         """
         preview = content[:80] + "..." if len(content) > 80 else content
         logger.info(f"Processing: {preview}")
@@ -130,17 +234,26 @@ class AgentLoop:
         # ReAct loop
         iteration = 0
         final_content = None
+        last_tool_content = None  # text returned alongside tool calls
 
         while iteration < self.max_iterations:
             iteration += 1
 
-            response = await self.provider.chat(
-                messages=messages,
-                tools=self.tools.get_definitions(),
-                model=self.model,
-            )
+            # Get LLM response — streaming if callback provided, otherwise blocking
+            if on_event:
+                response = await self._stream_turn(messages, on_event)
+            else:
+                response = await self.provider.chat(
+                    messages=messages,
+                    tools=self.tools.get_definitions(),
+                    model=self.model,
+                )
 
             if response.has_tool_calls:
+                # Track text the LLM returned alongside tool calls
+                if response.content:
+                    last_tool_content = response.content
+
                 tool_call_dicts = [
                     {
                         "id": tc.id,
@@ -160,7 +273,23 @@ class AgentLoop:
                 for tool_call in response.tool_calls:
                     args_str = json.dumps(tool_call.arguments, ensure_ascii=False)
                     logger.info(f"Tool call: {tool_call.name}({args_str[:200]})")
+
+                    if on_event:
+                        await on_event(ToolCallStart(
+                            id=tool_call.id,
+                            name=tool_call.name,
+                            arguments=tool_call.arguments,
+                        ))
+
                     result = await self.tools.execute(tool_call.name, tool_call.arguments)
+
+                    if on_event:
+                        await on_event(ToolCallDone(
+                            id=tool_call.id,
+                            name=tool_call.name,
+                            result=result,
+                        ))
+
                     messages = self.context.add_tool_result(
                         messages, tool_call.id, tool_call.name, result,
                     )
@@ -168,8 +297,14 @@ class AgentLoop:
                 final_content = response.content
                 break
 
-        if final_content is None:
-            final_content = "I've completed processing but have no response to give."
+        # Fallback chain: explicit final → last intermediate text → generic done
+        if not final_content:
+            if last_tool_content:
+                final_content = last_tool_content
+            elif iteration >= self.max_iterations:
+                final_content = "Reached the tool call limit. Work may be incomplete — check results and ask me to continue if needed."
+            else:
+                final_content = "Done."
 
         preview = final_content[:120] + "..." if len(final_content) > 120 else final_content
         logger.info(f"Response: {preview}")

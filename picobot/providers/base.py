@@ -1,6 +1,7 @@
 """Base LLM provider interface."""
 
 from abc import ABC, abstractmethod
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -63,6 +64,23 @@ class LLMProvider(ABC):
             LLMResponse with content and/or tool calls.
         """
         pass
+
+    async def chat_stream(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
+        model: str | None = None,
+        max_tokens: int = 4096,
+        temperature: float = 0.7,
+    ) -> AsyncIterator[Any]:
+        """
+        Stream a chat completion, yielding raw provider chunks.
+
+        Default: raises NotImplementedError. The loop falls back to chat().
+        Override in providers that support streaming.
+        """
+        raise NotImplementedError("This provider does not support streaming")
+        yield  # noqa: F401 — make this an async generator
 
     @abstractmethod
     def get_default_model(self) -> str:
