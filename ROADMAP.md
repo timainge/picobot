@@ -118,22 +118,24 @@ workspace/knowledge/
 
 ```
 picobot/
-  cli/commands.py                        — onboard, agent (REPL + single-message), status, cron subcommands
+  cli/commands.py                        — init, wipe, agent (REPL + single-message), status, cron subcommands
   agent/
-    loop.py                              — ReAct loop, process_direct() interface
-    context.py                           — system prompt assembly (identity + knowledge + skills)
+    loop.py                              — ReAct loop, process_direct() with streaming event callback
+    context.py                           — system prompt assembly (identity + knowledge + skills + TODOs)
+    events.py                            — streaming event types (TextDelta, ReasoningDelta, ToolCall*)
     knowledge.py                         — progressive knowledge base (topics, YAML frontmatter, search)
-    skills.py                            — progressive skill loading (always-loaded vs on-demand)
+    skills.py                            — skill loading from workspace (seeded from builtins on init)
     subagent.py                          — background task execution
     tools/
       base.py                            — Tool ABC with JSON Schema validation
       registry.py                        — dynamic tool registration
+      pathguard.py                       — centralized path access control (allow/block lists)
       filesystem.py                      — read/write/edit/listdir
       web.py                             — web search (Brave) + fetch
+      firecrawl.py                       — Firecrawl scrape + search (optional, via firecrawl-py)
       shell.py                           — exec with safety guards
       spawn.py                           — spawn subagent tool
       knowledge.py                       — kb tool (search, read, store, topics)
-      message.py                         — no-op stub for CLI
       cron.py                            — schedule/list/remove cron jobs
   cron/
     types.py                             — CronSchedule, CronJob, CronStore dataclasses
@@ -142,17 +144,15 @@ picobot/
     schema.py                            — Pydantic config (agents, providers, tools)
     loader.py                            — JSON load/save with camelCase conversion
   providers/
-    base.py                              — LLMProvider ABC, LLMResponse, ToolCallRequest
+    base.py                              — LLMProvider ABC with streaming, LLMResponse, ToolCallRequest
     litellm_provider.py                  — LiteLLM wrapper (OpenAI-compatible + Anthropic)
   session/manager.py                     — JSONL session persistence
-  bus/
-    events.py                            — InboundMessage/OutboundMessage dataclasses
-    queue.py                             — minimal async queue
   utils/helpers.py                       — path helpers, truncation, formatting
-  skills/                                — built-in skills (github, weather, summarize, tmux, skill-creator, kb)
+  skills/                                — builtin skill templates (copied to workspace on init)
 tests/
   test_basics.py                         — 24 smoke tests (imports, config, tools, KB, sessions, skills, context, cron)
-  test_knowledge.py                      — 28 KB tests (structure, CRUD, search, dedup, tool, context)
+  test_knowledge.py                      — 32 KB + skill tests (structure, CRUD, search, dedup, tool, context, self-improvement)
+  test_streaming.py                      — 15 streaming tests (events, _stream_turn, tool events, fallback)
 ```
 
 ---
@@ -176,13 +176,53 @@ Three SKILL.md files forming a pipeline: **reflect → evaluate → improve**. P
 
 **Verified:** 71 tests passing. Ruff lint clean.
 
-### Phase 4: Agent Loop Reliability
+### Post-Phase 3: Tooling and Infrastructure (2026-02-13) — DONE
 
-Can proceed in parallel with Phases 2-3.
+Incremental improvements across CLI, agent loop, and tools.
+
+**Streaming + Observability:**
+- `picobot/agent/events.py` — typed event dataclasses (`TextDelta`, `ReasoningDelta`, `ToolCallStart`, `ToolCallDone`)
+- `process_direct()` accepts `on_event` callback — loop emits events, CLI subscribes to render
+- `_stream_turn()` — streams one LLM turn via `provider.chat_stream()`, accumulates tool call deltas, falls back to `chat()` if provider doesn't support streaming
+- `--stream` flag — token-by-token LLM output (raw text, no markdown rendering)
+- `--show-tools` flag — inline tool call display (name, args, result preview)
+- Provider streaming: `chat_stream()` async generator on `LLMProvider` ABC, implemented in LiteLLM provider
+
+**CLI Commands:**
+- `picobot init` — replaces `onboard`, creates config + workspace + KB + heartbeat
+- `picobot wipe` — deletes workspace, prompts to preserve or delete config, re-initializes fresh
+- Removed `onboard` command (no backwards compat)
+
+**Skills in Workspace:**
+- Skills now live in `~/.picobot/workspace/skills/` (single source)
+- Builtin skills (`picobot/skills/`) are factory defaults, copied to workspace on init/wipe
+- Agent can edit its own skills via `write_file`/`edit_file` — enables self-improvement of skill protocols
+- `SkillsLoader` simplified: removed `builtin_skills_dir` param and two-source priority logic
+
+**Firecrawl Tools:**
+- `picobot/agent/tools/firecrawl.py` — `FirecrawlScrapeTool` (URL → clean markdown) + `FirecrawlSearchTool` (web search with optional content scraping)
+- Uses `firecrawl-py` SDK (async), registered conditionally when `tools.web.firecrawl.apiKey` is configured
+- Brave search remains recommended default for fast lookups
+
+**TODO Tracking:**
+- `TODO.md` workspace template — `## Task Title` with `- [ ] item` checkboxes
+- `todo` skill — teaches the agent when/how to use the todo list
+- Context injection in `context.py` — pending TODOs included in system prompt (skips empty template)
+
+**Bug Fixes:**
+- Fixed "no response" bug in `process_direct()` — LLM returning `content=None` after completing tool work now falls back to last intermediate text → max iterations message → "Done."
+
+**Dead Code Removed:**
+- `picobot/bus/` — MessageBus, events, queue (nothing referenced these)
+- `picobot/agent/tools/message.py` — no-op stub (unused since Phase 1)
+
+**Verified:** 86 tests passing. Ruff lint clean.
+
+### Phase 4: Agent Loop Reliability
 
 - **Token budget management** (`budget.py`) — estimate tokens, compress history when approaching limits, truncate oversized tool results
 - **Error recovery** in `loop.py` — tool retry for transient errors, LLM error recovery with backoff, stuck detection (same tool+args called twice)
-- **Observability** (`trace.py`) — structured trace per loop execution (timing, token counts, outcome), stored as JSONL, viewable with `--verbose`
+- **Structured tracing** (`trace.py`) — per-loop-execution trace (timing, token counts, outcome), stored as JSONL, viewable with `--verbose`. Note: basic streaming observability (`--stream`, `--show-tools`) already done in post-Phase 3
 - **Context window management** in `session/manager.py` — sliding window (keep first + last N exchanges), configurable `max_history_messages`
 - **Episodic sessions** — currently sessions are channel-keyed (one infinite JSONL per channel), not episodic. Stale context from old conversations bleeds in. Add new-session-per-invocation or timeout-based session boundaries, with optional explicit `--session` override for continuations
 
@@ -198,7 +238,10 @@ Can proceed any time after Phase 1.
 
 ```
 Phase 1 (strip & simplify)  ✅ DONE
-  ├── Phase 2 (knowledge base)  ✅ DONE  → Phase 3 (self-improvement skills)  ✅ DONE
+  ├── Phase 1.5 (cron service)  ✅ DONE
+  ├── Phase 2 (knowledge base)  ✅ DONE
+  │   └── Phase 3 (self-improvement skills)  ✅ DONE
+  │       └── Post-Phase 3 (tooling & infra)  ✅ DONE
   ├── Phase 4 (loop reliability)
   └── Phase 5 (JSON channel)
 ```

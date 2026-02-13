@@ -1,3 +1,2 @@
-- [ ] add firecrawl tools
-- [ ] add a todo-list.md for keeping track of longer running or sequential tasks have #TODOs > ##{{task_title}} > [ - "[ ] {{task item description}}"]
-- 
+# Scratch
+

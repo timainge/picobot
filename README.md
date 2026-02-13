@@ -56,6 +56,8 @@ picobot agent   # interactive REPL
 | `picobot agent -m "..."` | Single message mode |
 | `picobot agent --logs` | Show runtime logs |
 | `picobot agent --no-markdown` | Plain-text output |
+| `picobot agent --stream` | Stream LLM output tokens |
+| `picobot agent --show-tools` | Show tool calls inline |
 | `picobot status` | Show config and workspace status |
 | `picobot cron list` | List scheduled jobs |
 | `picobot cron add "message" --every 3600` | Add a recurring job (seconds) |
@@ -70,12 +72,13 @@ Interactive mode exits: `exit`, `quit`, `/exit`, `/quit`, `:q`, or `Ctrl+C`.
 
 ```
 picobot/
-  cli/commands.py                 — onboard, agent REPL, status, cron subcommands
+  cli/commands.py                 — init, wipe, agent REPL, status, cron subcommands
   agent/
     loop.py                       — ReAct loop, process_direct() interface
-    context.py                    — system prompt assembly (identity + knowledge + skills)
+    context.py                    — system prompt assembly (identity + knowledge + skills + TODOs)
+    events.py                     — streaming event types (TextDelta, ReasoningDelta, ToolCall*)
     knowledge.py                  — progressive knowledge base (topics, YAML frontmatter, search)
-    skills.py                     — progressive skill loading (always-loaded vs on-demand)
+    skills.py                     — skill loading from workspace (seeded from builtins on init)
     subagent.py                   — background task execution
     tools/
       pathguard.py                — centralized path access control (allow/block lists)
@@ -83,17 +86,18 @@ picobot/
       knowledge.py                — kb tool (search, read, store, topics)
       shell.py                    — exec with safety guards
       web.py                      — web search (Brave) + fetch
+      firecrawl.py                — Firecrawl scrape + search (optional)
       cron.py                     — schedule/list/remove cron jobs
       spawn.py                    — spawn subagent tool
   cron/
     types.py                      — CronSchedule, CronJob, CronStore dataclasses
     service.py                    — scheduling engine (at/every/cron, persistence, async timer)
   providers/
-    base.py                       — LLMProvider ABC
+    base.py                       — LLMProvider ABC with streaming support
     litellm_provider.py           — LiteLLM wrapper (OpenAI-compatible + Anthropic)
   session/manager.py              — JSONL session persistence
   config/                         — Pydantic config, JSON loader
-  skills/                         — built-in skills (see below)
+  skills/                         — builtin skill templates (copied to workspace on init)
 ```
 
 ## What Changed from Nanobot
@@ -120,16 +124,22 @@ picobot/
 | Self-improvement skills | `self-reflect` (extract patterns from sessions), `self-evaluate` (score on 5 dimensions), `self-improve` (turn findings into KB updates or proposals) |
 | `kb` skill | On-demand protocol teaching search-before-store, topic selection, curation |
 | Cron + heartbeat | Re-ported and simplified — heartbeat is a default cron job, not a separate service |
+| Streaming + observability | `--stream` (token-by-token output), `--show-tools` (inline tool call display), event callback architecture |
+| Firecrawl tools | `firecrawl_scrape` + `firecrawl_search` via firecrawl-py SDK (optional, alongside Brave) |
+| TODO tracking | `TODO.md` workspace file with context injection, `todo` skill |
+| Workspace skills | Skills seeded from builtins on init, editable by the agent for self-improvement |
+| `init` / `wipe` | `picobot init` (replaces `onboard`), `picobot wipe` (reset workspace, optionally config) |
 
 ### Simplified from nanobot
 
 | Area | Before | After |
 |------|--------|-------|
-| Config | 287 lines, 9 channel configs, 12 provider configs | ~90 lines, 2 providers (openai, local) |
+| Config | 287 lines, 9 channel configs, 12 provider configs | ~100 lines, 2 providers (openai, local) |
 | Agent loop | MessageBus consumer + process_direct | `process_direct()` only |
 | Providers | Registry with 12 declarative providers | LiteLLM as sole abstraction |
-| CLI | 842 lines with gateway/channels/cron | ~530 lines, onboard/agent/status/cron |
-| Dependencies | ~20 packages | 10 packages |
+| CLI | 842 lines with gateway/channels/cron | ~650 lines, init/wipe/agent/status/cron |
+| Dependencies | ~20 packages | 12 packages |
+| Dead code removed | MessageBus (`bus/`), message tool stub | No longer in codebase |
 
 ## Cron and Heartbeat
 
