@@ -23,7 +23,7 @@ class LiteLLMProvider(LLMProvider):
         self,
         api_key: str | None = None,
         api_base: str | None = None,
-        default_model: str = "openai/gpt-4o",
+        default_model: str = "openai/gpt-5.2-mini",
     ):
         super().__init__(api_key, api_base)
         self.default_model = default_model

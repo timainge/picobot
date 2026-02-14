@@ -256,6 +256,15 @@ def wipe():
     shutil.rmtree(workspace)
     console.print(f"[green]✓[/green] Deleted {workspace}")
 
+    # Remove non-heartbeat cron jobs that may reference deleted workspace files
+    from picobot.cron.service import CronService
+    cron_svc = CronService()
+    orphaned = [j for j in cron_svc.list_jobs(include_disabled=True) if j.name != "heartbeat"]
+    for j in orphaned:
+        cron_svc.remove_job(j.id)
+    if orphaned:
+        console.print(f"[green]✓[/green] Removed {len(orphaned)} orphaned cron jobs")
+
     if also_wipe_config and config_path.exists():
         config_path.unlink()
         console.print(f"[green]✓[/green] Deleted {config_path}")
@@ -357,6 +366,12 @@ If this file has no tasks (only headers and comments), the agent will skip the h
 <!-- Add your periodic tasks below this line -->
 
 
+## After Tasks
+
+After completing active tasks above, briefly reflect:
+- Use the `kb` tool to store a short journal entry (topic: journal) noting what you did and any observations.
+- Keep it to 2-3 sentences. This feeds the self-improvement pipeline.
+
 ## Completed
 
 <!-- Move completed tasks here or delete them -->
@@ -425,6 +440,7 @@ def _seed_heartbeat_job():
     """Seed the default heartbeat cron job if none exists."""
     from picobot.cron.service import CronService
     from picobot.cron.types import CronSchedule
+    from picobot.utils.helpers import get_workspace_path
 
     svc = CronService()
     existing = svc.list_jobs(include_disabled=True)
@@ -432,10 +448,13 @@ def _seed_heartbeat_job():
     if any(j.name == "heartbeat" for j in existing):
         return
 
+    workspace = get_workspace_path()
+    heartbeat_path = workspace / "HEARTBEAT.md"
+
     svc.add_job(
         name="heartbeat",
         schedule=CronSchedule(kind="every", every_ms=30 * 60 * 1000),  # 30 min
-        message="Read the file HEARTBEAT.md in the workspace and execute any active tasks listed there. If there are no tasks, respond briefly that there's nothing to do.",
+        message=f"Read the file {heartbeat_path} using read_file and execute any active tasks listed there. If there are no tasks, respond briefly that there's nothing to do.",
     )
     console.print("  [dim]Created default heartbeat cron job (every 30m)[/dim]")
 
@@ -453,6 +472,7 @@ def agent(
     logs: bool = typer.Option(False, "--logs/--no-logs", help="Show runtime logs"),
     show_tools: bool = typer.Option(False, "--show-tools/--no-show-tools", help="Show tool calls inline"),
     stream: bool = typer.Option(False, "--stream/--no-stream", help="Stream LLM output"),
+    max_tokens: int = typer.Option(None, "--max-tokens", help="Max tokens per LLM response (overrides config)"),
 ):
     """Interact with the agent directly."""
     from loguru import logger
@@ -469,9 +489,12 @@ def agent(
     else:
         logger.disable("picobot")
 
+    effective_max_tokens = max_tokens if max_tokens is not None else config.agents.defaults.max_tokens
+
     agent_loop = AgentLoop(
         provider=provider,
         workspace=config.workspace_path,
+        max_tokens=effective_max_tokens,
         brave_api_key=config.tools.web.search.api_key or None,
         firecrawl_api_key=config.tools.web.firecrawl.api_key or None,
         exec_config=config.tools.exec,
@@ -482,6 +505,12 @@ def agent(
     )
 
     on_event = _make_event_handler(show_tools, stream)
+
+    # Console notification when sub-agents complete
+    def _on_subagent_complete(label: str, result: str) -> None:
+        console.print(f"  [dim]Sub-agent [{label}] completed[/dim]")
+
+    agent_loop.subagents.on_complete = _on_subagent_complete
 
     def _thinking_ctx():
         if logs or stream or on_event:
@@ -506,7 +535,13 @@ def agent(
             _print_agent_response(response, render_markdown=markdown)
 
     if message:
-        asyncio.run(_run_turn(message))
+        async def _run_message():
+            await _run_turn(message)
+            if agent_loop.subagents.get_running_count() > 0:
+                console.print("[dim]Waiting for sub-agents to finish...[/dim]")
+                await agent_loop.subagents.wait_all(timeout=300)
+
+        asyncio.run(_run_message())
     else:
         _init_prompt_session()
         console.print(f"{__logo__} Interactive mode (type [bold]exit[/bold] or [bold]Ctrl+C[/bold] to quit)\n")

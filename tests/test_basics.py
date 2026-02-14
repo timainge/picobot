@@ -51,7 +51,7 @@ def test_default_config():
     from picobot.config.schema import Config
 
     config = Config()
-    assert config.agents.defaults.model == "openai/gpt-4o"
+    assert config.agents.defaults.model == "openai/gpt-5.2-mini"
     assert config.providers.openai.api_key == ""
     assert config.providers.local.api_key == ""
 

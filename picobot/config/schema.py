@@ -9,7 +9,7 @@ from pydantic_settings import BaseSettings
 class AgentDefaults(BaseModel):
     """Default agent configuration."""
     workspace: str = "~/.picobot/workspace"
-    model: str = "openai/gpt-4o"
+    model: str = "openai/gpt-5.2-mini"
     max_tokens: int = 8192
     temperature: float = 0.7
     max_tool_iterations: int = 20

@@ -176,3 +176,87 @@ async def test_process_direct_logs_tool_calls(tmp_path):
     tool_entry = next(e for e in entries if e["type"] == "tool_call")
     assert tool_entry["tool_name"] == "kb"
     assert tool_entry["turn"] == 1
+
+
+# ---------------------------------------------------------------------------
+# SubagentRegistry
+# ---------------------------------------------------------------------------
+
+
+def test_registry_lifecycle(tmp_path):
+    """Register, complete, get pending, mark delivered."""
+    from picobot.agent.registry import SubagentRegistry
+
+    reg = SubagentRegistry(registry_dir=tmp_path)
+    reg.register("t1", "Task One", "do something", "session:a")
+    reg.register("t2", "Task Two", "do another", "session:a")
+
+    # Both are running — no pending results yet
+    pending = reg.get_pending_results("session:a")
+    assert len(pending) == 0
+
+    # Complete one, fail the other
+    reg.complete("t1", "result one")
+    reg.fail("t2", "boom")
+
+    pending = reg.get_pending_results("session:a")
+    assert len(pending) == 2
+    labels = {p["label"] for p in pending}
+    assert labels == {"Task One", "Task Two"}
+
+    # Completed entry
+    t1 = next(p for p in pending if p["id"] == "t1")
+    assert t1["status"] == "completed"
+    assert t1["result"] == "result one"
+
+    # Failed entry
+    t2 = next(p for p in pending if p["id"] == "t2")
+    assert t2["status"] == "failed"
+    assert "boom" in t2["result"]
+
+    # Mark delivered
+    reg.mark_delivered(["t1", "t2"])
+    assert len(reg.get_pending_results("session:a")) == 0
+
+
+def test_registry_session_isolation(tmp_path):
+    """Pending results are scoped to parent session."""
+    from picobot.agent.registry import SubagentRegistry
+
+    reg = SubagentRegistry(registry_dir=tmp_path)
+    reg.register("t1", "Task", "task", "session:a")
+    reg.register("t2", "Task", "task", "session:b")
+    reg.complete("t1", "done a")
+    reg.complete("t2", "done b")
+
+    pending_a = reg.get_pending_results("session:a")
+    pending_b = reg.get_pending_results("session:b")
+    assert len(pending_a) == 1
+    assert pending_a[0]["id"] == "t1"
+    assert len(pending_b) == 1
+    assert pending_b[0]["id"] == "t2"
+
+
+def test_registry_result_truncation(tmp_path):
+    """Results are truncated to 2000 chars."""
+    from picobot.agent.registry import SubagentRegistry
+
+    reg = SubagentRegistry(registry_dir=tmp_path)
+    reg.register("t1", "Task", "task", "s")
+    reg.complete("t1", "x" * 5000)
+
+    pending = reg.get_pending_results("s")
+    assert len(pending[0]["result"]) == 2000
+
+
+def test_registry_get_status(tmp_path):
+    """get_status returns all entries, optionally filtered."""
+    from picobot.agent.registry import SubagentRegistry
+
+    reg = SubagentRegistry(registry_dir=tmp_path)
+    reg.register("t1", "A", "a", "s1")
+    reg.register("t2", "B", "b", "s2")
+
+    assert len(reg.get_status()) == 2
+    assert len(reg.get_status("s1")) == 1
+    assert reg.get_status("s1")[0]["id"] == "t1"

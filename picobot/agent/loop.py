@@ -46,6 +46,7 @@ class AgentLoop:
         workspace: Path,
         model: str | None = None,
         max_iterations: int = 20,
+        max_tokens: int = 8192,
         brave_api_key: str | None = None,
         exec_config: Any = None,
         restrict_to_workspace: bool = False,
@@ -60,6 +61,7 @@ class AgentLoop:
         self.workspace = workspace
         self.model = model or provider.get_default_model()
         self.max_iterations = max_iterations
+        self.max_tokens = max_tokens
         self.brave_api_key = brave_api_key
         self.exec_config = exec_config or ExecToolConfig()
         self.restrict_to_workspace = restrict_to_workspace
@@ -140,6 +142,7 @@ class AgentLoop:
                 messages=messages,
                 tools=self.tools.get_definitions(),
                 model=self.model,
+                max_tokens=self.max_tokens,
             )
             async for chunk in stream:
                 if not chunk.choices:
@@ -186,6 +189,7 @@ class AgentLoop:
                 messages=messages,
                 tools=self.tools.get_definitions(),
                 model=self.model,
+                max_tokens=self.max_tokens,
             )
             if response.reasoning_content:
                 await on_event(ReasoningDelta(text=response.reasoning_content))
@@ -241,6 +245,20 @@ class AgentLoop:
             if on_event:
                 await on_event(event)
 
+        # Pass session key to subagent manager so registry tracks parent
+        self.subagents._session_key = session_key
+
+        # Inject pending sub-agent results as a prefix to the user message
+        pending = self.subagents.registry.get_pending_results(session_key)
+        if pending:
+            parts = []
+            for p in pending:
+                status_label = "completed" if p["status"] == "completed" else "failed"
+                parts.append(f"[Sub-agent \"{p['label']}\" {status_label}]\n{p['result']}")
+            self.subagents.registry.mark_delivered([p["id"] for p in pending])
+            injection = "\n\n".join(parts)
+            content = f"{injection}\n\n---\n\n{content}"
+
         # Get or create session
         session = self.sessions.get_or_create(session_key)
 
@@ -267,6 +285,7 @@ class AgentLoop:
                     messages=messages,
                     tools=self.tools.get_definitions(),
                     model=self.model,
+                    max_tokens=self.max_tokens,
                 )
 
             if response.has_tool_calls:

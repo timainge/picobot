@@ -149,6 +149,16 @@ A default **heartbeat** job is created during `picobot onboard` — it runs ever
 
 The cron service starts automatically in interactive mode (`picobot agent`). The agent can also self-schedule jobs using the built-in `cron` tool.
 
+## Sub-agents
+
+The agent can spawn sub-agents for background tasks via the `spawn` tool. Sub-agents receive a cut-down version of the parent's system prompt, including identity, bootstrap files (AGENTS.md, SOUL.md, etc.), knowledge base context, and skills summary. TODO tracking is excluded since that is the parent's concern.
+
+Sub-agents have the core tools (filesystem read/write/edit, shell, web search/fetch, KB) but no cron or spawn tools, preventing recursive spawning and schedule modifications. A sub-agent preamble constrains them to their assigned task.
+
+Results are tracked in a persistent registry (`~/.picobot/data/subagents/registry.json`) and delivered to the parent on the next `process_direct()` call via passive injection — completed results are prepended to the user message so the LLM sees them. A console notification (`Sub-agent [label] completed`) prints immediately when a sub-agent finishes in interactive mode.
+
+In single-message mode (`picobot agent -m "..."`), the CLI waits up to 5 minutes for running sub-agents to finish before exiting, preventing asyncio teardown from killing them.
+
 ## Configuration
 
 Config file: `~/.picobot/config.json`

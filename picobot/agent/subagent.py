@@ -4,11 +4,13 @@ import asyncio
 import json
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from loguru import logger
 
-from picobot.agent.tools.filesystem import ListDirTool, ReadFileTool, WriteFileTool
+from picobot.agent.context import ContextBuilder
+from picobot.agent.registry import SubagentRegistry
+from picobot.agent.tools.filesystem import EditFileTool, ListDirTool, ReadFileTool, WriteFileTool
 from picobot.agent.tools.knowledge import KBTool
 from picobot.agent.tools.pathguard import PathGuard
 from picobot.agent.tools.registry import ToolRegistry
@@ -22,7 +24,7 @@ class SubagentManager:
     Manages background subagent execution.
 
     Subagents run in the background with isolated context and focused tools.
-    Results are logged when complete.
+    Results are tracked in a persistent registry and delivered to the parent on next turn.
     """
 
     def __init__(
@@ -46,11 +48,16 @@ class SubagentManager:
         self.allow_paths = allow_paths or []
         self.block_paths = block_paths or []
         self._running_tasks: dict[str, asyncio.Task[None]] = {}
+        self.registry = SubagentRegistry()
+        self._session_key: str = "cli:direct"
+        self.on_complete: Callable[[str, str], None] | None = None  # (label, result) callback
 
     async def spawn(self, task: str, label: str | None = None) -> str:
         """Spawn a subagent to execute a task in the background."""
         task_id = str(uuid.uuid4())[:8]
         display_label = label or task[:30] + ("..." if len(task) > 30 else "")
+
+        self.registry.register(task_id, display_label, task, self._session_key)
 
         bg_task = asyncio.create_task(
             self._run_subagent(task_id, task, display_label)
@@ -59,7 +66,17 @@ class SubagentManager:
         bg_task.add_done_callback(lambda _: self._running_tasks.pop(task_id, None))
 
         logger.info(f"Spawned subagent [{task_id}]: {display_label}")
-        return f"Subagent [{display_label}] started (id: {task_id}). Results will be logged when complete."
+        return f"Subagent [{display_label}] started (id: {task_id}). Results will be delivered on your next turn."
+
+    async def wait_all(self, timeout: float = 300) -> None:
+        """Wait for all running sub-agents to complete (or timeout)."""
+        if not self._running_tasks:
+            return
+        tasks = list(self._running_tasks.values())
+        try:
+            await asyncio.wait(tasks, timeout=timeout)
+        except Exception:
+            logger.debug("Error waiting for sub-agents")
 
     async def _run_subagent(self, task_id: str, task: str, label: str) -> None:
         """Execute the subagent task."""
@@ -75,6 +92,7 @@ class SubagentManager:
             tools = ToolRegistry()
             tools.register(ReadFileTool(guard=guard))
             tools.register(WriteFileTool(guard=guard))
+            tools.register(EditFileTool(guard=guard))
             tools.register(ListDirTool(guard=guard))
             tools.register(ExecTool(
                 working_dir=str(self.workspace),
@@ -85,7 +103,7 @@ class SubagentManager:
             tools.register(WebFetchTool())
             tools.register(KBTool(workspace=self.workspace))
 
-            system_prompt = self._build_subagent_prompt(task)
+            system_prompt = self._build_subagent_prompt()
             messages: list[dict[str, Any]] = [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": task},
@@ -136,29 +154,63 @@ class SubagentManager:
             if final_result is None:
                 final_result = "Task completed but no final response was generated."
 
+            self.registry.complete(task_id, final_result)
             logger.info(f"Subagent [{task_id}] completed: {final_result[:200]}")
 
+            if self.on_complete:
+                self.on_complete(label, final_result)
+
         except Exception as e:
+            self.registry.fail(task_id, str(e))
             logger.error(f"Subagent [{task_id}] failed: {e}")
 
-    def _build_subagent_prompt(self, task: str) -> str:
-        """Build a focused system prompt for the subagent."""
-        return f"""# Subagent
+    _SUBAGENT_PREAMBLE = """# Sub-agent Mode
 
-You are a subagent spawned to complete a specific task.
+You are a sub-agent spawned by a parent picobot agent to complete a focused task. You have the same tools and capabilities as the parent agent, with these constraints:
 
-## Your Task
-{task}
+- Stay focused on your assigned task — do not start unrelated work
+- Do not schedule cron jobs or modify heartbeat tasks
+- Do not spawn further sub-agents
+- When done, provide a clear, concise summary of what you accomplished and any issues encountered
+- Store important findings in the knowledge base (topic: projects or domains as appropriate)"""
 
-## Rules
-1. Stay focused - complete only the assigned task
-2. Be concise but informative in your findings
-3. Do not initiate conversations or take on side tasks
+    def _build_subagent_prompt(self) -> str:
+        """Build a system prompt for the subagent using ContextBuilder parts."""
+        ctx = ContextBuilder(self.workspace)
 
-## Workspace
-Your workspace is at: {self.workspace}
+        parts = [self._SUBAGENT_PREAMBLE]
 
-When done, provide a clear summary of your findings or actions."""
+        # Core identity (workspace path, runtime info)
+        parts.append(ctx._get_identity())
+
+        # Bootstrap files (AGENTS.md, SOUL.md, USER.md, TOOLS.md)
+        bootstrap = ctx._load_bootstrap_files()
+        if bootstrap:
+            parts.append(bootstrap)
+
+        # Knowledge base context
+        kb_context = ctx.knowledge.get_context_summary()
+        if kb_context:
+            parts.append(f"# Knowledge Base\n\n{kb_context}")
+
+        # Always-loaded skills
+        always_skills = ctx.skills.get_always_skills()
+        if always_skills:
+            always_content = ctx.skills.load_skills_for_context(always_skills)
+            if always_content:
+                parts.append(f"# Active Skills\n\n{always_content}")
+
+        # Available skills summary
+        skills_summary = ctx.skills.build_skills_summary()
+        if skills_summary:
+            parts.append(f"""# Skills
+
+The following skills extend your capabilities. To use a skill, read its SKILL.md file using the read_file tool.
+Skills with available="false" need dependencies installed first.
+
+{skills_summary}""")
+
+        return "\n\n---\n\n".join(parts)
 
     def get_running_count(self) -> int:
         """Return the number of currently running subagents."""
