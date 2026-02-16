@@ -52,6 +52,10 @@ picobot agent   # interactive REPL
 |---------|-------------|
 | `picobot init` | Initialize config, workspace, and knowledge base |
 | `picobot wipe` | Delete workspace and re-initialize fresh (preserves config) |
+| `picobot clean` | Remove runtime artifacts (logs, sessions, history, non-heartbeat cron) |
+| `picobot clean --keep-sessions` | Clean but preserve session history |
+| `picobot clean --all-cron` | Clean and remove ALL cron jobs (including heartbeat) |
+| `picobot clean --full` | Nuclear option: remove entire `~/.picobot/` directory |
 | `picobot agent` | Interactive chat mode |
 | `picobot agent -m "..."` | Single message mode |
 | `picobot agent --logs` | Show runtime logs |

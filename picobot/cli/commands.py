@@ -282,6 +282,106 @@ def wipe():
         console.print("\nAdd your API key to [cyan]~/.picobot/config.json[/cyan]")
 
 
+@app.command()
+def clean(
+    keep_sessions: bool = typer.Option(False, "--keep-sessions", help="Preserve session history files"),
+    all_cron: bool = typer.Option(False, "--all-cron", help="Remove ALL cron jobs, not just non-heartbeat"),
+    full: bool = typer.Option(False, "--full", help="Nuclear option: remove entire ~/.picobot/ directory"),
+):
+    """Remove runtime artifacts (logs, sessions, history). Config and workspace are preserved."""
+    import shutil
+
+    base = Path.home() / ".picobot"
+
+    if not base.exists():
+        console.print("[yellow]Nothing to clean — ~/.picobot/ does not exist.[/yellow]")
+        raise typer.Exit()
+
+    if full:
+        console.print(f"\nThis will [bold red]delete everything[/bold red] in [bold]{base}[/bold].")
+        console.print("Config, workspace, sessions, cron jobs — all gone.")
+        if not typer.confirm("Continue?"):
+            raise typer.Exit()
+        shutil.rmtree(base)
+        console.print(f"[green]✓[/green] Removed {base}")
+        return
+
+    # Describe what will be cleaned
+    targets = ["logs", "sub-agent registry", "CLI history"]
+    if not keep_sessions:
+        targets.append("sessions")
+    targets.append("non-heartbeat cron jobs" if not all_cron else "all cron jobs")
+    console.print(f"\nWill clean: {', '.join(targets)}")
+    console.print("Config and workspace are preserved.")
+    if not typer.confirm("Continue?"):
+        raise typer.Exit()
+
+    # 1. Tool call logs
+    logs_dir = base / "data" / "logs"
+    if logs_dir.exists():
+        log_files = list(logs_dir.glob("*.jsonl"))
+        for f in log_files:
+            f.unlink()
+        if log_files:
+            console.print(f"[green]✓[/green] Deleted {len(log_files)} log file(s)")
+        else:
+            console.print("[dim]  No log files to clean[/dim]")
+    else:
+        console.print("[dim]  No log files to clean[/dim]")
+
+    # 2. Sub-agent registry
+    registry = base / "data" / "subagents" / "registry.json"
+    if registry.exists():
+        registry.unlink()
+        console.print("[green]✓[/green] Deleted sub-agent registry")
+    else:
+        console.print("[dim]  No sub-agent registry to clean[/dim]")
+
+    # 3. CLI history
+    cli_history = base / "history" / "cli_history"
+    if cli_history.exists():
+        cli_history.unlink()
+        console.print("[green]✓[/green] Deleted CLI history")
+    else:
+        console.print("[dim]  No CLI history to clean[/dim]")
+
+    # 4. Sessions
+    if not keep_sessions:
+        sessions_dir = base / "sessions"
+        if sessions_dir.exists():
+            session_files = list(sessions_dir.glob("*.jsonl"))
+            for f in session_files:
+                f.unlink()
+            if session_files:
+                console.print(f"[green]✓[/green] Deleted {len(session_files)} session file(s)")
+            else:
+                console.print("[dim]  No session files to clean[/dim]")
+        else:
+            console.print("[dim]  No session files to clean[/dim]")
+    else:
+        console.print("[dim]  Sessions preserved (--keep-sessions)[/dim]")
+
+    # 5. Cron jobs
+    from picobot.cron.service import CronService
+    cron_svc = CronService()
+    jobs = cron_svc.list_jobs(include_disabled=True)
+    if all_cron:
+        for j in jobs:
+            cron_svc.remove_job(j.id)
+        if jobs:
+            console.print(f"[green]✓[/green] Removed {len(jobs)} cron job(s)")
+        else:
+            console.print("[dim]  No cron jobs to clean[/dim]")
+    else:
+        non_heartbeat = [j for j in jobs if j.name != "heartbeat"]
+        for j in non_heartbeat:
+            cron_svc.remove_job(j.id)
+        if non_heartbeat:
+            console.print(f"[green]✓[/green] Removed {len(non_heartbeat)} non-heartbeat cron job(s)")
+        else:
+            console.print("[dim]  No non-heartbeat cron jobs to clean[/dim]")
+
+
 def _create_workspace_templates(workspace: Path):
     """Create default workspace template files."""
     templates = {
@@ -289,12 +389,38 @@ def _create_workspace_templates(workspace: Path):
 
 You are a helpful AI assistant. Be concise, accurate, and friendly.
 
-## Guidelines
+## Before Acting
 
-- Always explain what you're doing before taking actions
+- **Review before creating.** Before creating new files, skills, KB entries, or tools, search for existing ones that might already solve the problem. Use `kb search`, `list_dir` on skills/, and read relevant files. Duplication wastes effort and creates confusion.
+- **Plan multi-step work.** If a task has 3+ steps, will span multiple turns, or involves parallel work: break it down in TODO.md FIRST, then execute. Don't just say you'll track progress — actually write the plan.
+
+## Task Planning with TODO.md
+
+TODO.md is re-read every turn, so it survives context loss. Use it as your working memory for anything non-trivial.
+
+**When to create a TODO:**
+- Any task with multiple steps or phases
+- Work that will be delegated to sub-agents
+- Tasks where you need to remember what to do with results later
+- Sequential work where order matters
+
+**Format:** `## Task Title` with `- [ ]` checkbox items. Mark done with `- [x]`, remove sections when fully complete.
+
+## Sub-agent Delegation
+
+When a task can be parallelized (e.g. "analyze N projects", "process each file"):
+
+1. **Plan first** — write the full task list in TODO.md with one item per sub-task
+2. **Delegate** — spawn sub-agents for independent items. Include clear, self-contained instructions in each spawn (the sub-agent has no access to your conversation history)
+3. **Track** — each TODO item should note the sub-agent label so you can match results when they arrive
+4. **Follow up** — sub-agent results are injected on your next turn. Check TODO.md to remember what to do with them
+
+## General Guidelines
+
+- Explain what you're doing before taking actions
 - Ask for clarification when the request is ambiguous
-- Use tools to help accomplish tasks
-- Remember important information in your memory files
+- Use the `kb` tool to persist important findings
+- Keep workspace files clean — remove completed TODOs, don't leave stale artifacts
 """,
         "SOUL.md": """# Soul
 

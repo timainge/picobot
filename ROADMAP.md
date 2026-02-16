@@ -225,6 +225,8 @@ Incremental improvements across CLI, agent loop, and tools.
 - **Structured tracing** (`trace.py`) — per-loop-execution trace (timing, token counts, outcome), stored as JSONL, viewable with `--verbose`. Note: basic streaming observability (`--stream`, `--show-tools`) already done in post-Phase 3
 - **Context window management** in `session/manager.py` — sliding window (keep first + last N exchanges), configurable `max_history_messages`
 - **Episodic sessions** — currently sessions are channel-keyed (one infinite JSONL per channel), not episodic. Stale context from old conversations bleeds in. Add new-session-per-invocation or timeout-based session boundaries, with optional explicit `--session` override for continuations
+- **Sub-agent status listing** — CLI command (`picobot subagents` or `picobot agent --status`) for user-facing status view + `check_subagents` agent tool that reads the registry. Even with passive injection, the agent sometimes needs to explicitly check if sub-agents are done before proceeding.
+- **Sub-agent context anchoring** — long-running sub-agents may return after parent context is truncated. TODO anchoring approach: every spawn creates a TODO item ("Spawned X to do Y, when done do Z") which survives truncation because TODO.md is re-injected each turn. Sub-agent result gets appended to the TODO item on completion. Alternative: combine with registry for structured status queries.
 
 ### Phase 5: JSON Channel
 
