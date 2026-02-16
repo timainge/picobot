@@ -1,7 +1,7 @@
 ---
 name: todo
 description: Track multi-step and sequential tasks via workspace TODO.md
-always: true
+metadata: '{"picobot": {"always": true}}'
 ---
 
 # Todo List

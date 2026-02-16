@@ -76,14 +76,15 @@ Interactive mode exits: `exit`, `quit`, `/exit`, `/quit`, `:q`, or `Ctrl+C`.
 
 ```
 picobot/
-  cli/commands.py                 — init, wipe, agent REPL, status, cron subcommands
+  cli/commands.py                 — init, wipe, clean, agent REPL, status, cron subcommands
   agent/
     loop.py                       — ReAct loop, process_direct() interface
     context.py                    — system prompt assembly (identity + knowledge + skills + TODOs)
     events.py                     — streaming event types (TextDelta, ReasoningDelta, ToolCall*)
     knowledge.py                  — progressive knowledge base (topics, YAML frontmatter, search)
     skills.py                     — skill loading from workspace (seeded from builtins on init)
-    subagent.py                   — background task execution
+    subagent.py                   — background sub-agent execution with registry tracking
+    registry.py                   — persistent sub-agent registry (spawn/complete/fail/deliver)
     tools/
       pathguard.py                — centralized path access control (allow/block lists)
       filesystem.py               — read/write/edit/listdir
@@ -93,6 +94,8 @@ picobot/
       firecrawl.py                — Firecrawl scrape + search (optional)
       cron.py                     — schedule/list/remove cron jobs
       spawn.py                    — spawn subagent tool
+  workspace/
+    tracker.py                    — tool call JSONL logger + workspace git wrapper
   cron/
     types.py                      — CronSchedule, CronJob, CronStore dataclasses
     service.py                    — scheduling engine (at/every/cron, persistence, async timer)

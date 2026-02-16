@@ -6,11 +6,12 @@ Research fork of HKUDS/nanobot focused on agent loop reliability and knowledge a
 
 ```
 uv pip install -e ".[dev]"   # install (use uv, not pip)
-pytest tests/ -v              # run tests (86 tests)
+pytest tests/ -v              # run tests (98 tests)
 ruff check picobot/ tests/    # lint
 ruff check --fix picobot/     # auto-fix lint issues
 picobot init                  # init config + workspace + KB
 picobot wipe                  # delete workspace + re-init fresh
+picobot clean                 # remove runtime artifacts (logs, sessions, history)
 picobot agent -m "hello"      # single message
 picobot agent --stream --show-tools  # stream + tool visibility
 picobot agent                  # interactive REPL
@@ -19,15 +20,20 @@ picobot agent                  # interactive REPL
 ## Architecture
 
 - `picobot/agent/loop.py` — ReAct loop, `process_direct()` is the primary interface
-- `picobot/agent/context.py` — system prompt assembly (identity + knowledge + skills)
+- `picobot/agent/context.py` — system prompt assembly (identity + knowledge + skills + TODOs)
 - `picobot/agent/knowledge.py` — progressive knowledge base (structured topics, YAML frontmatter, two-phase search)
+- `picobot/agent/subagent.py` — background sub-agent execution with registry-based result tracking
+- `picobot/agent/registry.py` — persistent sub-agent registry (spawn/complete/fail/deliver)
 - `picobot/agent/tools/` — tool implementations (filesystem, shell, web, cron, spawn, kb)
+- `picobot/workspace/tracker.py` — tool call JSONL logger + workspace git wrapper
 - `picobot/cron/service.py` — scheduling engine, persists to ~/.picobot/data/cron/jobs.json
-- `picobot/cli/commands.py` — CLI entry point (typer app)
+- `picobot/cli/commands.py` — CLI entry point (typer app: init, wipe, clean, agent, status, cron)
 - `picobot/config/schema.py` — Pydantic config models
 - `picobot/providers/litellm_provider.py` — LLM abstraction via LiteLLM
 
 Config: `~/.picobot/config.json`, workspace: `~/.picobot/workspace/`, knowledge: `~/.picobot/workspace/knowledge/`, sessions: `~/.picobot/sessions/`
+
+Data: `~/.picobot/data/logs/*.jsonl` (tool call logs), `~/.picobot/data/subagents/registry.json` (sub-agent registry), `~/.picobot/data/cron/jobs.json` (cron jobs)
 
 ## Code Style
 
@@ -42,6 +48,8 @@ Config: `~/.picobot/config.json`, workspace: `~/.picobot/workspace/`, knowledge:
 - `SessionManager` hardcodes sessions dir to `~/.picobot/sessions/` regardless of workspace param — override `mgr.sessions_dir` in tests
 - Tool parameter names must match JSON schema property names (camelCase) — this is why N803 is ignored
 - Use `uv` for all Python tooling, not pip. Venv at `.venv/`
+- Skills frontmatter uses simple line-by-line YAML parser (no nested structures). `always` flag goes in `metadata: '{"picobot": {"always": true}}'` JSON string, not as a top-level key
+- Workspace is git-tracked — `WorkspaceGit` auto-commits at session boundaries. `picobot wipe` destroys `.git` and re-inits
 
 ## Knowledge Base
 
@@ -53,6 +61,23 @@ The `kb` tool is the agent's persistent memory. No legacy `memory.py` — KB is 
 - Duplicate detection on store (title >60% overlap or content >70% overlap)
 - Root `README.md` is injected into every system prompt as context summary
 - Per-topic `README.md` files contain Handlebars write templates
+
+## Sub-agents
+
+- `spawn` tool creates background sub-agents with isolated context (identity + bootstrap + KB + skills, no cron/spawn/TODO)
+- Results tracked in `~/.picobot/data/subagents/registry.json` — complete/fail status, delivered flag
+- Pending results injected as prefix to user message on next `process_direct()` call
+- Console notification on completion in interactive mode
+- Message mode (`-m`) waits up to 5min for running sub-agents before exiting
+
+## Workspace Templates
+
+`picobot init`/`wipe` creates these in `~/.picobot/workspace/`:
+- `IDENTITY.md` — agent identity with `{{timestamp}}`, `{{runtime}}`, `{{workspace_path}}` placeholders
+- `AGENTS.md` — behavioral instructions (review before creating, plan multi-step work, TODO usage, sub-agent delegation)
+- `SOUL.md`, `USER.md` — personality and user info
+- `TODO.md` — task tracking (injected into system prompt every turn)
+- `HEARTBEAT.md` — periodic task file checked by heartbeat cron job
 
 ## Phase Status
 
