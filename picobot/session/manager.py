@@ -1,6 +1,7 @@
 """Session management for conversation history."""
 
 import json
+import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -19,7 +20,7 @@ class Session:
     Stores messages in JSONL format for easy reading and persistence.
     """
 
-    key: str  # channel:chat_id
+    key: str  # channel:chat_id or episodic session ID
     messages: list[dict[str, Any]] = field(default_factory=list)
     created_at: datetime = field(default_factory=datetime.now)
     updated_at: datetime = field(default_factory=datetime.now)
@@ -35,6 +36,7 @@ class Session:
         }
         self.messages.append(msg)
         self.updated_at = datetime.now()
+        self.metadata["message_count"] = len(self.messages)
 
     def get_history(self, max_messages: int = 50) -> list[dict[str, Any]]:
         """
@@ -58,16 +60,72 @@ class Session:
         self.updated_at = datetime.now()
 
 
+def generate_session_id() -> str:
+    """Generate a new episodic session ID: UUID4 prefix + timestamp."""
+    short_uuid = uuid.uuid4().hex[:8]
+    ts = datetime.now().strftime("%Y%m%d-%H%M%S")
+    return f"{short_uuid}-{ts}"
+
+
+def trim_history(messages: list[dict[str, Any]], max_messages: int = 50) -> list[dict[str, Any]]:
+    """
+    Trim conversation messages with a sliding window.
+
+    Always keeps the system message (index 0) + first user/assistant exchange
+    + last N exchanges that fit within max_messages.
+
+    Args:
+        messages: Full message list (system + conversation).
+        max_messages: Maximum total messages to keep.
+
+    Returns:
+        Trimmed message list.
+    """
+    if len(messages) <= max_messages:
+        return messages
+
+    # System message is always first
+    system_msgs = []
+    conversation = []
+    for msg in messages:
+        if msg.get("role") == "system" and not conversation:
+            system_msgs.append(msg)
+        else:
+            conversation.append(msg)
+
+    if not conversation:
+        return messages
+
+    # Keep first exchange (up to 2 messages: first user + first assistant)
+    first_exchange = conversation[:2]
+
+    # Budget for tail: max_messages minus system msgs minus first exchange
+    tail_budget = max_messages - len(system_msgs) - len(first_exchange)
+    if tail_budget <= 0:
+        return system_msgs + first_exchange
+
+    # Keep the most recent messages within budget
+    remaining = conversation[2:]
+    tail = remaining[-tail_budget:] if len(remaining) > tail_budget else remaining
+
+    trimmed = system_msgs + first_exchange + tail
+    if len(trimmed) < len(messages):
+        logger.debug(f"Trimmed history: {len(messages)} -> {len(trimmed)} messages")
+    return trimmed
+
+
 class SessionManager:
     """
     Manages conversation sessions.
 
     Sessions are stored as JSONL files in the sessions directory.
+    Supports episodic sessions — multiple session files per channel.
     """
 
-    def __init__(self, workspace: Path):
+    def __init__(self, workspace: Path, max_history_messages: int = 50):
         self.workspace = workspace
         self.sessions_dir = ensure_dir(Path.home() / ".picobot" / "sessions")
+        self.max_history_messages = max_history_messages
         self._cache: dict[str, Session] = {}
 
     def _get_session_path(self, key: str) -> Path:
@@ -80,7 +138,7 @@ class SessionManager:
         Get an existing session or create a new one.
 
         Args:
-            key: Session key (usually channel:chat_id).
+            key: Session key (usually channel:chat_id or episodic ID).
 
         Returns:
             The session.
@@ -92,7 +150,13 @@ class SessionManager:
         # Try to load from disk
         session = self._load(key)
         if session is None:
-            session = Session(key=key)
+            session = Session(
+                key=key,
+                metadata={
+                    "start_time": datetime.now().isoformat(),
+                    "message_count": 0,
+                },
+            )
 
         self._cache[key] = session
         return session
@@ -134,11 +198,16 @@ class SessionManager:
             return None
 
     def save(self, session: Session) -> None:
-        """Save a session to disk."""
+        """Save a session to disk, trimming history if needed."""
+        # Trim history before saving
+        if len(session.messages) > self.max_history_messages:
+            session.messages = session.messages[-self.max_history_messages:]
+            logger.debug(f"Trimmed session {session.key} to {self.max_history_messages} messages")
+
         path = self._get_session_path(session.key)
 
         with open(path, "w") as f:
-            # Write metadata first
+            # Write metadata header
             metadata_line = {
                 "_type": "metadata",
                 "created_at": session.created_at.isoformat(),
@@ -173,12 +242,15 @@ class SessionManager:
             return True
         return False
 
-    def list_sessions(self) -> list[dict[str, Any]]:
+    def list_sessions(self, channel: str | None = None) -> list[dict[str, Any]]:
         """
-        List all sessions.
+        List all sessions, optionally filtering by channel prefix.
+
+        Args:
+            channel: Optional channel prefix to filter by (e.g. "cli").
 
         Returns:
-            List of session info dicts.
+            List of session info dicts sorted by updated_at descending.
         """
         sessions = []
 
@@ -190,13 +262,32 @@ class SessionManager:
                     if first_line:
                         data = json.loads(first_line)
                         if data.get("_type") == "metadata":
+                            key = path.stem.replace("_", ":")
+                            if channel and not key.startswith(f"{channel}:"):
+                                continue
                             sessions.append({
-                                "key": path.stem.replace("_", ":"),
+                                "key": key,
                                 "created_at": data.get("created_at"),
                                 "updated_at": data.get("updated_at"),
+                                "metadata": data.get("metadata", {}),
                                 "path": str(path)
                             })
             except Exception:
                 continue
 
         return sorted(sessions, key=lambda x: x.get("updated_at", ""), reverse=True)
+
+    def get_latest_session(self, channel: str = "cli") -> str | None:
+        """
+        Get the key of the most recently updated session for a channel.
+
+        Args:
+            channel: Channel prefix to filter by.
+
+        Returns:
+            Session key or None if no sessions exist.
+        """
+        sessions = self.list_sessions(channel=channel)
+        if sessions:
+            return sessions[0]["key"]
+        return None

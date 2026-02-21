@@ -603,7 +603,7 @@ def _seed_heartbeat_job():
 @app.command()
 def agent(
     message: str = typer.Option(None, "--message", "-m", help="Message to send"),
-    session_id: str = typer.Option("cli:default", "--session", "-s", help="Session ID"),
+    session_id: str = typer.Option(None, "--session", "-s", help="Session ID (default: new per invocation, 'latest' resumes most recent)"),
     markdown: bool = typer.Option(True, "--markdown/--no-markdown", help="Render Markdown"),
     logs: bool = typer.Option(False, "--logs/--no-logs", help="Show runtime logs"),
     show_tools: bool = typer.Option(False, "--show-tools/--no-show-tools", help="Show tool calls inline"),
@@ -615,6 +615,7 @@ def agent(
 
     from picobot.agent.loop import AgentLoop
     from picobot.config.loader import load_config
+    from picobot.session.manager import SessionManager, generate_session_id
 
     config = load_config()
     provider = _make_provider(config)
@@ -624,6 +625,24 @@ def agent(
         logger.enable("picobot")
     else:
         logger.disable("picobot")
+
+    # Resolve session ID: None -> new episodic, "latest" -> most recent, else use as-is
+    session_mgr = SessionManager(
+        config.workspace_path,
+        max_history_messages=config.agents.defaults.max_history_messages,
+    )
+    if session_id is None:
+        session_id = f"cli:{generate_session_id()}"
+    elif session_id == "latest":
+        latest = session_mgr.get_latest_session(channel="cli")
+        if latest:
+            session_id = latest
+        else:
+            session_id = f"cli:{generate_session_id()}"
+            console.print("[dim]No previous session found — starting new one[/dim]")
+    elif ":" not in session_id:
+        # Bare ID — prefix with cli channel
+        session_id = f"cli:{session_id}"
 
     effective_max_tokens = max_tokens if max_tokens is not None else config.agents.defaults.max_tokens
 
@@ -638,6 +657,9 @@ def agent(
         allow_paths=config.tools.allow_paths,
         block_paths=config.tools.block_paths,
         cron_service=cron_service,
+        session_manager=session_mgr,
+        token_budget=config.agents.defaults.token_budget,
+        max_history_messages=config.agents.defaults.max_history_messages,
     )
 
     on_event = _make_event_handler(show_tools, stream)

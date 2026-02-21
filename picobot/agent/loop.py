@@ -1,11 +1,14 @@
 """Agent loop: the core processing engine."""
 
+import asyncio
+import hashlib
 import json
 from pathlib import Path
 from typing import Any
 
 from loguru import logger
 
+from picobot.agent.budget import TokenBudget, truncate_tool_result
 from picobot.agent.context import ContextBuilder
 from picobot.agent.events import (
     EventCallback,
@@ -26,8 +29,34 @@ from picobot.agent.tools.spawn import SpawnTool
 from picobot.agent.tools.subagent_status import CheckSubagentsTool
 from picobot.agent.tools.web import WebFetchTool, WebSearchTool
 from picobot.providers.base import LLMProvider, LLMResponse, ToolCallRequest
-from picobot.session.manager import SessionManager
+from picobot.session.manager import SessionManager, trim_history
 from picobot.workspace.tracker import ToolCallLogger, WorkspaceGit
+
+# Transient error types that merit a retry
+_TRANSIENT_ERROR_KEYWORDS = (
+    "rate limit",
+    "rate_limit",
+    "timeout",
+    "timed out",
+    "connection error",
+    "connection reset",
+    "connectionerror",
+    "service unavailable",
+    "503",
+    "429",
+)
+
+
+def _is_transient_error(exc: Exception) -> bool:
+    """Check if an exception looks transient (rate limit, timeout, connection)."""
+    msg = str(exc).lower()
+    return any(kw in msg for kw in _TRANSIENT_ERROR_KEYWORDS)
+
+
+def _args_hash(arguments: dict[str, Any]) -> str:
+    """Stable hash of tool call arguments for stuck detection."""
+    raw = json.dumps(arguments, sort_keys=True, ensure_ascii=False)
+    return hashlib.md5(raw.encode()).hexdigest()
 
 
 class AgentLoop:
@@ -59,6 +88,8 @@ class AgentLoop:
         cron_service: Any = None,
         browser_config: Any = None,
         max_subagent_depth: int = 2,
+        token_budget: int = 128000,
+        max_history_messages: int = 50,
     ):
         from picobot.config.schema import ExecToolConfig
         self.provider = provider
@@ -74,6 +105,9 @@ class AgentLoop:
         self.firecrawl_api_key = firecrawl_api_key
         self.cron_service = cron_service
         self.max_subagent_depth = max_subagent_depth
+
+        self.budget = TokenBudget(budget=token_budget)
+        self.max_history_messages = max_history_messages
 
         self.path_guard = PathGuard(
             workspace=workspace,
@@ -95,7 +129,9 @@ class AgentLoop:
             )
 
         self.context = ContextBuilder(workspace)
-        self.sessions = session_manager or SessionManager(workspace)
+        self.sessions = session_manager or SessionManager(
+            workspace, max_history_messages=max_history_messages,
+        )
         self.tools = ToolRegistry()
         self.subagents = SubagentManager(
             provider=provider,
@@ -152,6 +188,39 @@ class AgentLoop:
 
         if self.cron_service:
             self.tools.register(CronTool(cron_service=self.cron_service))
+
+    async def _call_llm(
+        self,
+        messages: list[dict[str, Any]],
+        on_event: EventCallback,
+    ) -> LLMResponse:
+        """
+        Call the LLM with retry logic for transient errors.
+
+        Retries once with 2s backoff for rate limit, timeout, and connection
+        errors.  Raises on non-transient errors immediately.
+        """
+        last_exc: Exception | None = None
+        for attempt in range(2):  # at most 1 retry
+            try:
+                if on_event:
+                    return await self._stream_turn(messages, on_event)
+                else:
+                    return await self.provider.chat(
+                        messages=messages,
+                        tools=self.tools.get_definitions(),
+                        model=self.model,
+                        max_tokens=self.max_tokens,
+                    )
+            except Exception as exc:
+                last_exc = exc
+                if attempt == 0 and _is_transient_error(exc):
+                    logger.warning(f"Transient LLM error (retrying in 2s): {exc}")
+                    await asyncio.sleep(2)
+                    continue
+                raise
+        # Shouldn't reach here, but just in case
+        raise last_exc  # type: ignore[misc]
 
     async def _stream_turn(
         self,
@@ -304,26 +373,42 @@ class AgentLoop:
             current_message=content,
         )
 
+        # Trim history if session is long
+        messages = trim_history(messages, max_messages=self.max_history_messages)
+
         # ReAct loop
         iteration = 0
         final_content = None
         last_tool_content = None  # text returned alongside tool calls
+        consecutive_errors = 0
+        max_consecutive_errors = 3
+        # Stuck detection: track last tool call signature
+        last_tool_sig: str | None = None
 
         try:
             while iteration < self.max_iterations:
                 iteration += 1
                 tc_logger.set_turn(iteration)
 
-                # Get LLM response — streaming if callback provided, otherwise blocking
-                if on_event:
-                    response = await self._stream_turn(messages, _log_event)
-                else:
-                    response = await self.provider.chat(
-                        messages=messages,
-                        tools=self.tools.get_definitions(),
-                        model=self.model,
-                        max_tokens=self.max_tokens,
-                    )
+                # Token budget check: compress if nearing limit
+                if self.budget.should_compress(messages):
+                    messages = self.budget.compress_history(messages)
+
+                # Get LLM response with retry logic
+                try:
+                    response = await self._call_llm(messages, _log_event if on_event else None)
+                    consecutive_errors = 0  # reset on success
+                except Exception as exc:
+                    consecutive_errors += 1
+                    logger.error(f"LLM call failed (consecutive={consecutive_errors}): {exc}")
+                    if consecutive_errors >= max_consecutive_errors:
+                        final_content = f"Stopped after {max_consecutive_errors} consecutive LLM errors. Last error: {exc}"
+                        break
+                    messages.append({
+                        "role": "user",
+                        "content": f"[System: LLM call failed with error: {exc}. Please continue.]",
+                    })
+                    continue
 
                 if response.has_tool_calls:
                     # Track text the LLM returned alongside tool calls
@@ -356,7 +441,25 @@ class AgentLoop:
                             arguments=tool_call.arguments,
                         ))
 
-                        result = await self.tools.execute(tool_call.name, tool_call.arguments)
+                        # Stuck detection: same tool + same args hash twice in a row
+                        current_sig = f"{tool_call.name}:{_args_hash(tool_call.arguments)}"
+                        if current_sig == last_tool_sig:
+                            logger.warning(f"Stuck detected: {tool_call.name} called with same args twice")
+                            messages.append({
+                                "role": "system",
+                                "content": "You appear stuck — try a different approach.",
+                            })
+                        last_tool_sig = current_sig
+
+                        # Tool execution with error recovery
+                        try:
+                            result = await self.tools.execute(tool_call.name, tool_call.arguments)
+                        except Exception as exc:
+                            logger.error(f"Tool execution error ({tool_call.name}): {exc}")
+                            result = f"Error executing {tool_call.name}: {exc}"
+
+                        # Truncate oversized tool results
+                        result = truncate_tool_result(result)
 
                         await _log_event(ToolCallDone(
                             id=tool_call.id,
@@ -375,7 +478,7 @@ class AgentLoop:
             if self.browser_manager is not None and self.browser_manager.is_launched:
                 await self.browser_manager.close()
 
-        # Fallback chain: explicit final → last intermediate text → generic done
+        # Fallback chain: explicit final -> last intermediate text -> generic done
         if not final_content:
             if last_tool_content:
                 final_content = last_tool_content
