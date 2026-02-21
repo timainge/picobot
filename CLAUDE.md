@@ -79,6 +79,22 @@ The `kb` tool is the agent's persistent memory. No legacy `memory.py` — KB is 
 - `TODO.md` — task tracking (injected into system prompt every turn)
 - `HEARTBEAT.md` — periodic task file checked by heartbeat cron job
 
+## Messaging (SCRATCH.md)
+
+`SCRATCH.md` in the project root is a two-way async channel between the human and Claude Code.
+
+- **`## To Claude`** — human leaves messages for Claude Code. Read at session start, act on them, then clear consumed items.
+- **`## To Human`** — Claude Code leaves status updates, questions, or findings for the human. Human reads and clears when seen.
+- **`## Notes`** — shared scratchpad for project ideas and research items (not cleared).
+
+## Autonomy
+
+When a task is well-defined (TASK files, ROADMAP items, SCRATCH.md TODOs), proceed autonomously:
+- After parallel agents complete: merge worktrees, resolve conflicts, run tests, clean up branches — don't wait for approval
+- After implementing features: update ROADMAP.md status, run lint+tests, fix issues — don't ask "should I continue?"
+- Multi-step workflows: if the user gave a clear end goal, keep going through intermediate steps
+- Only pause to ask when there's genuine ambiguity about intent or a destructive/irreversible action
+
 ## Phase Status
 
-See ROADMAP.md for details. Phases 1, 1.5, 2, 3 done. Phases 4-5 TODO.
+See ROADMAP.md for details. Phases 1-7 done. Phases 8-9 TODO.

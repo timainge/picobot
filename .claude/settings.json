@@ -1,5 +1,7 @@
 {
   "enabledPlugins": {
-    "firecrawl@claude-plugins-official": true
+    "firecrawl@claude-plugins-official": true,
+    "plugin-dev@claude-plugins-official": true,
+    "skill-creator@claude-plugins-official": true
   }
 }

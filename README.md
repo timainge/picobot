@@ -76,35 +76,52 @@ Interactive mode exits: `exit`, `quit`, `/exit`, `/quit`, `:q`, or `Ctrl+C`.
 
 ```
 picobot/
-  cli/commands.py                 — init, wipe, clean, agent REPL, status, cron subcommands
+  cli/commands.py                 — init, wipe, clean, agent REPL, status, cron, daemon, kb subcommands
   agent/
-    loop.py                       — ReAct loop, process_direct() interface
+    loop.py                       — ReAct loop with budget management, error recovery, retry
     context.py                    — system prompt assembly (identity + knowledge + skills + TODOs)
     events.py                     — streaming event types (TextDelta, ReasoningDelta, ToolCall*)
-    knowledge.py                  — progressive knowledge base (topics, YAML frontmatter, search)
+    knowledge.py                  — progressive KB (topics, YAML frontmatter, search, git sync)
     skills.py                     — skill loading from workspace (seeded from builtins on init)
-    subagent.py                   — background sub-agent execution with registry tracking
+    subagent.py                   — background sub-agent execution with depth tracking
     registry.py                   — persistent sub-agent registry (spawn/complete/fail/deliver)
+    budget.py                     — token budget estimation, history compression, result truncation
+    trace.py                      — structured tracing (per-turn timing, tokens, cost)
     tools/
       pathguard.py                — centralized path access control (allow/block lists)
       filesystem.py               — read/write/edit/listdir
-      knowledge.py                — kb tool (search, read, store, topics)
+      knowledge.py                — kb tool (search, read, store, topics, sync)
       shell.py                    — exec with safety guards
       web.py                      — web search (Brave) + fetch
       firecrawl.py                — Firecrawl scrape + search (optional)
+      browser.py                  — Playwright browser automation (9 actions)
       cron.py                     — schedule/list/remove cron jobs
-      spawn.py                    — spawn subagent tool
+      spawn.py                    — spawn subagent tool (depth-aware)
+      subagent_status.py          — check/list sub-agent status
   workspace/
-    tracker.py                    — tool call JSONL logger + workspace git wrapper
+    tracker.py                    — tool call JSONL logger + token usage tracking
+  channels/
+    json_channel.py               — NDJSON stdin/stdout protocol for programmatic access
+  daemon/
+    service.py                    — OS service file generation (launchd/systemd)
+    logging.py                    — rotating file handler for daemon logs
+  dashboard/
+    app.py                        — Textual TUI dashboard (6 live-updating panels)
+    data.py                       — read-only data readers for dashboard
+    widgets.py                    — Textual widget components
+  web/
+    app.py                        — FastAPI + HTMX web dashboard with SSE
+    templates/                    — Jinja2 templates (index + partials)
+    static/                       — CSS styles
   cron/
     types.py                      — CronSchedule, CronJob, CronStore dataclasses
     service.py                    — scheduling engine (at/every/cron, persistence, async timer)
   providers/
-    base.py                       — LLMProvider ABC with streaming support
+    base.py                       — LLMProvider ABC with token/cost tracking
     litellm_provider.py           — LiteLLM wrapper (OpenAI-compatible + Anthropic)
-  session/manager.py              — JSONL session persistence
+  session/manager.py              — JSONL session persistence with history trimming
   config/                         — Pydantic config, JSON loader
-  skills/                         — builtin skill templates (copied to workspace on init)
+  skills/                         — builtin skill templates (a11y, test-automation, self-*)
 ```
 
 ## What Changed from Nanobot
@@ -184,14 +201,24 @@ Config file: `~/.picobot/config.json`
 
 ## Roadmap
 
-See [ROADMAP.md](ROADMAP.md) for detailed changelog and next steps.
+See [ROADMAP.md](ROADMAP.md) for detailed plans and [RESEARCH.md](RESEARCH.md) for research findings.
 
-- **Phase 1**: Strip and simplify (8,500 -> ~2,800 lines) -- done
-- **Phase 1.5**: Re-add cron service with heartbeat -- done
-- **Phase 2**: Progressive knowledge base -- done
-- **Phase 3**: Self-improvement skills (reflect, evaluate, improve) -- done
+### Completed
+
+- **Phase 1**: Strip and simplify (8,500 → ~2,800 lines)
+- **Phase 1.5**: Re-add cron service with heartbeat
+- **Phase 2**: Progressive knowledge base (structured topics, YAML frontmatter, two-phase search)
+- **Phase 3**: Self-improvement skills (reflect → evaluate → improve pipeline)
+- **Post-3**: Streaming, observability, Firecrawl, TODO tracking, workspace skills, init/wipe/clean
 - **Phase 4**: Agent loop reliability (token budget, error recovery, tracing, episodic sessions)
 - **Phase 5**: JSON-over-stdio channel
+- **Phase 6**: Foundation (daemon, browser tool, TUI dashboard, token/cost tracking, sub-agent depth)
+- **Phase 7**: Application skills (a11y testing, test automation, KB git sync, web dashboard)
+
+### Upcoming
+
+- **Phase 8**: Extensions (personal RPA, MCP support, menubar app)
+- **Phase 9**: Scale (federated KB, channel integrations, OpenTelemetry)
 
 ## License
 
