@@ -23,6 +23,7 @@ from picobot.agent.tools.pathguard import PathGuard
 from picobot.agent.tools.registry import ToolRegistry
 from picobot.agent.tools.shell import ExecTool
 from picobot.agent.tools.spawn import SpawnTool
+from picobot.agent.tools.subagent_status import CheckSubagentsTool
 from picobot.agent.tools.web import WebFetchTool, WebSearchTool
 from picobot.providers.base import LLMProvider, LLMResponse, ToolCallRequest
 from picobot.session.manager import SessionManager
@@ -57,6 +58,7 @@ class AgentLoop:
         session_manager: SessionManager | None = None,
         cron_service: Any = None,
         browser_config: Any = None,
+        max_subagent_depth: int = 2,
     ):
         from picobot.config.schema import ExecToolConfig
         self.provider = provider
@@ -71,6 +73,7 @@ class AgentLoop:
         self.block_paths = block_paths or []
         self.firecrawl_api_key = firecrawl_api_key
         self.cron_service = cron_service
+        self.max_subagent_depth = max_subagent_depth
 
         self.path_guard = PathGuard(
             workspace=workspace,
@@ -103,6 +106,7 @@ class AgentLoop:
             restrict_to_workspace=restrict_to_workspace,
             allow_paths=self.allow_paths,
             block_paths=self.block_paths,
+            max_depth=max_subagent_depth,
         )
 
         self._register_default_tools()
@@ -128,8 +132,17 @@ class AgentLoop:
             self.tools.register(FirecrawlScrapeTool(api_key=self.firecrawl_api_key))
             self.tools.register(FirecrawlSearchTool(api_key=self.firecrawl_api_key))
 
-        spawn_tool = SpawnTool(manager=self.subagents)
+        spawn_tool = SpawnTool(
+            manager=self.subagents,
+            current_depth=0,
+            max_depth=self.max_subagent_depth,
+        )
         self.tools.register(spawn_tool)
+
+        self.tools.register(CheckSubagentsTool(
+            registry=self.subagents.registry,
+            session_key=self.subagents._session_key,
+        ))
 
         self.tools.register(KBTool(workspace=self.workspace))
 
@@ -265,6 +278,11 @@ class AgentLoop:
 
         # Pass session key to subagent manager so registry tracks parent
         self.subagents._session_key = session_key
+
+        # Keep check_subagents tool's session key in sync
+        status_tool = self.tools.get("check_subagents")
+        if status_tool is not None:
+            status_tool._session_key = session_key
 
         # Inject pending sub-agent results as a prefix to the user message
         pending = self.subagents.registry.get_pending_results(session_key)
