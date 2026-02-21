@@ -1,0 +1,26 @@
+{% if subagents %}
+<table>
+    <thead>
+        <tr>
+            <th>ID</th>
+            <th>Label</th>
+            <th>Status</th>
+            <th>Spawned</th>
+            <th>Delivered</th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for sa in subagents %}
+        <tr>
+            <td>{{ sa.id[:8] }}</td>
+            <td>{{ sa.label }}</td>
+            <td><span class="badge {{ sa.status }}">{{ sa.status }}</span></td>
+            <td>{{ sa.spawned_at[:19] if sa.spawned_at else '-' }}</td>
+            <td>{{ 'yes' if sa.delivered else 'no' }}</td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% else %}
+<div class="empty">No sub-agents</div>
+{% endif %}

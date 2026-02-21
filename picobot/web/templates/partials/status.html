@@ -1,0 +1,12 @@
+<div class="status-bar">
+    <span>
+        <span class="status-dot {{ 'ok' if status.config_exists else 'err' }}"></span>
+        config
+    </span>
+    <span>
+        <span class="status-dot {{ 'ok' if status.workspace_exists else 'err' }}"></span>
+        workspace
+    </span>
+    <span>agents: {{ status.subagent_count }}</span>
+    <span>cron: {{ status.cron_job_count }}</span>
+</div>

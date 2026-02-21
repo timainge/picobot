@@ -1,0 +1,268 @@
+/* picobot dashboard — minimal dark terminal theme */
+
+:root {
+    --bg: #0d1117;
+    --bg-panel: #161b22;
+    --bg-hover: #1c2129;
+    --border: #30363d;
+    --text: #c9d1d9;
+    --text-dim: #8b949e;
+    --accent: #58a6ff;
+    --green: #3fb950;
+    --yellow: #d29922;
+    --red: #f85149;
+    --orange: #d18616;
+    --mono: "SF Mono", "Cascadia Code", "Fira Code", "JetBrains Mono", Menlo, Consolas, monospace;
+}
+
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 13px;
+    line-height: 1.5;
+    padding: 16px;
+}
+
+a {
+    color: var(--accent);
+    text-decoration: none;
+}
+
+/* Header */
+.header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 16px;
+    margin-bottom: 16px;
+    border-bottom: 1px solid var(--border);
+}
+
+.header h1 {
+    font-size: 16px;
+    font-weight: 600;
+}
+
+.header .status-bar {
+    display: flex;
+    gap: 16px;
+    font-size: 12px;
+    color: var(--text-dim);
+}
+
+.status-dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    margin-right: 4px;
+    vertical-align: middle;
+}
+
+.status-dot.ok { background: var(--green); }
+.status-dot.warn { background: var(--yellow); }
+.status-dot.err { background: var(--red); }
+
+/* Grid layout */
+.grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+}
+
+.grid .full-width {
+    grid-column: 1 / -1;
+}
+
+/* Panel */
+.panel {
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    overflow: hidden;
+}
+
+.panel-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+    font-size: 12px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-dim);
+}
+
+.panel-body {
+    padding: 10px 14px;
+    max-height: 360px;
+    overflow-y: auto;
+}
+
+/* Tables */
+table {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+th, td {
+    text-align: left;
+    padding: 6px 10px;
+    border-bottom: 1px solid var(--border);
+    font-size: 12px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 300px;
+}
+
+th {
+    color: var(--text-dim);
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    font-size: 11px;
+}
+
+tr:last-child td {
+    border-bottom: none;
+}
+
+tr:hover td {
+    background: var(--bg-hover);
+}
+
+/* Status badges */
+.badge {
+    display: inline-block;
+    padding: 1px 8px;
+    border-radius: 10px;
+    font-size: 11px;
+    font-weight: 500;
+}
+
+.badge.running { background: rgba(88, 166, 255, 0.15); color: var(--accent); }
+.badge.completed { background: rgba(63, 185, 80, 0.15); color: var(--green); }
+.badge.failed { background: rgba(248, 81, 73, 0.15); color: var(--red); }
+.badge.enabled { background: rgba(63, 185, 80, 0.15); color: var(--green); }
+.badge.disabled { background: rgba(139, 148, 158, 0.15); color: var(--text-dim); }
+.badge.ok { background: rgba(63, 185, 80, 0.15); color: var(--green); }
+.badge.error { background: rgba(248, 81, 73, 0.15); color: var(--red); }
+
+/* KB tree */
+.kb-topic {
+    margin-bottom: 8px;
+}
+
+.kb-topic-name {
+    font-weight: 600;
+    color: var(--accent);
+    font-size: 12px;
+}
+
+.kb-topic-entries {
+    padding-left: 16px;
+    color: var(--text-dim);
+    font-size: 12px;
+}
+
+.kb-topic-entries div {
+    padding: 2px 0;
+}
+
+/* TODO display */
+.todo-content {
+    white-space: pre-wrap;
+    font-size: 12px;
+    line-height: 1.6;
+    color: var(--text);
+}
+
+.todo-content .done {
+    color: var(--text-dim);
+    text-decoration: line-through;
+}
+
+/* Log entries */
+.log-entry {
+    padding: 4px 0;
+    border-bottom: 1px solid var(--border);
+    font-size: 12px;
+}
+
+.log-entry:last-child {
+    border-bottom: none;
+}
+
+.log-tool {
+    color: var(--accent);
+    font-weight: 500;
+}
+
+.log-time {
+    color: var(--text-dim);
+    font-size: 11px;
+}
+
+.log-duration {
+    color: var(--text-dim);
+    font-size: 11px;
+}
+
+.log-args {
+    color: var(--text-dim);
+    font-size: 11px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 500px;
+    display: inline-block;
+    vertical-align: bottom;
+}
+
+/* Empty states */
+.empty {
+    color: var(--text-dim);
+    font-style: italic;
+    padding: 16px 0;
+    text-align: center;
+    font-size: 12px;
+}
+
+/* Scrollbar */
+::-webkit-scrollbar {
+    width: 6px;
+}
+
+::-webkit-scrollbar-track {
+    background: var(--bg-panel);
+}
+
+::-webkit-scrollbar-thumb {
+    background: var(--border);
+    border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+    background: var(--text-dim);
+}
+
+/* HTMX loading indicator */
+.htmx-indicator {
+    opacity: 0;
+    transition: opacity 200ms;
+}
+
+.htmx-request .htmx-indicator,
+.htmx-request.htmx-indicator {
+    opacity: 1;
+}

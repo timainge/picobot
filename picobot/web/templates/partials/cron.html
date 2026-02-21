@@ -1,0 +1,42 @@
+{% if cron %}
+<table>
+    <thead>
+        <tr>
+            <th>ID</th>
+            <th>Name</th>
+            <th>Schedule</th>
+            <th>Enabled</th>
+            <th>Last Status</th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for job in cron %}
+        <tr>
+            <td>{{ job.id[:8] }}</td>
+            <td>{{ job.name }}</td>
+            <td>
+                {% if job.schedule.kind == 'every' and job.schedule.everyMs %}
+                    every {{ (job.schedule.everyMs / 1000)|int }}s
+                {% elif job.schedule.kind == 'cron' and job.schedule.expr %}
+                    cron({{ job.schedule.expr }})
+                {% elif job.schedule.kind == 'at' %}
+                    one-shot
+                {% else %}
+                    {{ job.schedule.kind }}
+                {% endif %}
+            </td>
+            <td><span class="badge {{ 'enabled' if job.enabled else 'disabled' }}">{{ 'on' if job.enabled else 'off' }}</span></td>
+            <td>
+                {% if job.state and job.state.lastStatus %}
+                    <span class="badge {{ job.state.lastStatus }}">{{ job.state.lastStatus }}</span>
+                {% else %}
+                    -
+                {% endif %}
+            </td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% else %}
+<div class="empty">No cron jobs</div>
+{% endif %}

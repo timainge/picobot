@@ -29,6 +29,10 @@ dependencies = [
     "croniter>=1.0.0",
     "pyyaml>=6.0",
     "firecrawl-py>=1.0.0",
+    "fastapi>=0.100.0",
+    "uvicorn>=0.20.0",
+    "jinja2>=3.1.0",
+    "sse-starlette>=1.0.0",
 ]
 
 [project.optional-dependencies]
@@ -36,6 +40,7 @@ dev = [
     "pytest>=7.0.0",
     "pytest-asyncio>=0.21.0",
     "ruff>=0.1.0",
+    "httpx>=0.25.0",
 ]
 
 [project.scripts]
@@ -53,6 +58,8 @@ include = [
     "picobot/**/*.py",
     "picobot/skills/**/*.md",
     "picobot/skills/**/*.sh",
+    "picobot/web/templates/**/*.html",
+    "picobot/web/static/**/*.css",
 ]
 
 [tool.ruff]
