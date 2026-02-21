@@ -1,0 +1,18 @@
+{% if kb %}
+{% for topic in kb %}
+<div class="kb-topic">
+    <div class="kb-topic-name">{{ topic.name }}/</div>
+    <div class="kb-topic-entries">
+        {% if topic.entries %}
+            {% for entry in topic.entries %}
+            <div>{{ entry }}</div>
+            {% endfor %}
+        {% else %}
+            <div class="empty" style="text-align:left;padding:2px 0;">(empty)</div>
+        {% endif %}
+    </div>
+</div>
+{% endfor %}
+{% else %}
+<div class="empty">Knowledge base not initialized</div>
+{% endif %}

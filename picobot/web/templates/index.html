@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="header">
+    <h1>picobot dashboard</h1>
+    <div id="status-bar" hx-get="/partials/status" hx-trigger="every 5s" hx-swap="innerHTML">
+        {% include "partials/status.html" %}
+    </div>
+</div>
+
+<div class="grid">
+    <!-- Sub-agents panel -->
+    <div class="panel">
+        <div class="panel-header">
+            <span>Sub-agents</span>
+            <span class="htmx-indicator">...</span>
+        </div>
+        <div class="panel-body" id="subagents" hx-get="/partials/subagents" hx-trigger="every 2s" hx-swap="innerHTML">
+            {% include "partials/subagents.html" %}
+        </div>
+    </div>
+
+    <!-- Cron jobs panel -->
+    <div class="panel">
+        <div class="panel-header">
+            <span>Cron Jobs</span>
+            <span class="htmx-indicator">...</span>
+        </div>
+        <div class="panel-body" id="cron" hx-get="/partials/cron" hx-trigger="every 10s" hx-swap="innerHTML">
+            {% include "partials/cron.html" %}
+        </div>
+    </div>
+
+    <!-- Activity log panel (full width) -->
+    <div class="panel full-width">
+        <div class="panel-header">
+            <span>Activity Log</span>
+            <span class="htmx-indicator">...</span>
+        </div>
+        <div class="panel-body" id="logs" hx-get="/partials/logs" hx-trigger="every 2s" hx-swap="innerHTML">
+            {% include "partials/logs.html" %}
+        </div>
+    </div>
+
+    <!-- KB tree panel -->
+    <div class="panel">
+        <div class="panel-header">
+            <span>Knowledge Base</span>
+            <span class="htmx-indicator">...</span>
+        </div>
+        <div class="panel-body" id="kb" hx-get="/partials/kb" hx-trigger="every 10s" hx-swap="innerHTML">
+            {% include "partials/kb.html" %}
+        </div>
+    </div>
+
+    <!-- TODO panel -->
+    <div class="panel">
+        <div class="panel-header">
+            <span>TODO</span>
+            <span class="htmx-indicator">...</span>
+        </div>
+        <div class="panel-body" id="todo" hx-get="/partials/todo" hx-trigger="every 5s" hx-swap="innerHTML">
+            {% include "partials/todo.html" %}
+        </div>
+    </div>
+</div>
+{% endblock %}

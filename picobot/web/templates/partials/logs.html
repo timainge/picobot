@@ -1,0 +1,14 @@
+{% if logs %}
+{% for entry in logs %}
+<div class="log-entry">
+    <span class="log-tool">{{ entry.tool_name }}</span>
+    <span class="log-duration">{{ entry.duration_ms }}ms</span>
+    <span class="log-time">{{ entry.timestamp[:19] if entry.timestamp else '' }}</span>
+    {% if entry.arguments %}
+    <span class="log-args">{{ entry.arguments | tojson | truncate(80) }}</span>
+    {% endif %}
+</div>
+{% endfor %}
+{% else %}
+<div class="empty">No activity logged</div>
+{% endif %}
