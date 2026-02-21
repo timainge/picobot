@@ -1,10 +1,13 @@
 """CLI commands for picobot."""
 
 import asyncio
+import fcntl
 import json
+import logging
 import os
 import select
 import signal
+import subprocess
 import sys
 from pathlib import Path
 
@@ -35,6 +38,9 @@ app = typer.Typer(
 
 cron_app = typer.Typer(name="cron", help="Manage scheduled jobs.")
 app.add_typer(cron_app)
+
+daemon_app = typer.Typer(name="daemon", help="Daemon mode and service management.")
+app.add_typer(daemon_app)
 
 console = Console()
 EXIT_COMMANDS = {"exit", "quit", "/exit", "/quit", ":q"}
@@ -844,6 +850,266 @@ def cron_run(
         console.print(f"[green]Job {job_id} executed[/green]")
     else:
         console.print(f"[red]Job {job_id} not found or disabled[/red]")
+
+
+# ============================================================================
+# Daemon Commands
+# ============================================================================
+
+_DAEMON_PID_PATH = Path.home() / ".picobot" / "data" / "daemon.pid"
+_DAEMON_LOG_PATH = Path.home() / ".picobot" / "data" / "logs" / "daemon.log"
+
+
+def _read_daemon_pid() -> int | None:
+    """Read PID from the daemon PID file, or None if not running."""
+    if not _DAEMON_PID_PATH.exists():
+        return None
+    try:
+        pid = int(_DAEMON_PID_PATH.read_text().strip())
+        # Check if process is alive
+        os.kill(pid, 0)
+        return pid
+    except (ValueError, ProcessLookupError, PermissionError):
+        return None
+
+
+async def _daemon_main(shutdown_event: asyncio.Event) -> None:
+    """Main daemon loop: run cron service until shutdown."""
+    logger = logging.getLogger("picobot.daemon")
+    logger.info("Daemon starting")
+
+    from picobot.cron.service import CronService
+
+    cron_service = CronService()
+
+    # Wire a no-op job handler (daemon runs cron timers, not the agent loop)
+    async def _on_cron_job(job):
+        logger.info(f"Cron job '{job.name}' fired (daemon mode — no agent loop)")
+        return None
+
+    cron_service.on_job = _on_cron_job
+    await cron_service.start()
+    logger.info(f"Cron service started with {len(cron_service.list_jobs())} enabled job(s)")
+
+    try:
+        await shutdown_event.wait()
+    finally:
+        cron_service.stop()
+        logger.info("Cron service stopped")
+        logger.info("Daemon shutdown complete")
+
+
+@daemon_app.command("run")
+def daemon_run():
+    """Run daemon in foreground (for service managers)."""
+    from picobot.daemon.logging import setup_daemon_logging
+
+    pid_path = _DAEMON_PID_PATH
+    pid_path.parent.mkdir(parents=True, exist_ok=True)
+
+    pid_file = open(pid_path, "w")
+    try:
+        fcntl.flock(pid_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        console.print("[red]Daemon already running[/red]")
+        pid_file.close()
+        raise typer.Exit(1)
+
+    pid_file.write(str(os.getpid()))
+    pid_file.flush()
+
+    setup_daemon_logging()
+    daemon_logger = logging.getLogger("picobot.daemon")
+
+    shutdown_event = asyncio.Event()
+
+    def _handle_shutdown(signum, frame):
+        sig_name = signal.Signals(signum).name
+        daemon_logger.info(f"Received {sig_name}, shutting down")
+        shutdown_event.set()
+
+    def _handle_reload(signum, frame):
+        daemon_logger.info("Received SIGHUP, reloading config")
+        # Config reload: modules re-read config on next access
+        # For now, log the event. CronService re-reads jobs.json on list_jobs().
+
+    signal.signal(signal.SIGTERM, _handle_shutdown)
+    signal.signal(signal.SIGINT, _handle_shutdown)
+    signal.signal(signal.SIGHUP, _handle_reload)
+
+    console.print(f"[green]Daemon started[/green] (PID {os.getpid()})")
+    daemon_logger.info(f"Daemon started (PID {os.getpid()})")
+
+    try:
+        asyncio.run(_daemon_main(shutdown_event))
+    finally:
+        pid_file.close()
+        pid_path.unlink(missing_ok=True)
+
+
+@daemon_app.command("install")
+def daemon_install():
+    """Generate and install OS service file (launchd/systemd)."""
+    from picobot.daemon.service import (
+        LAUNCHD_PLIST_PATH,
+        SYSTEMD_UNIT_PATH,
+        generate_launchd_plist,
+        generate_systemd_unit,
+        get_service_platform,
+    )
+
+    platform = get_service_platform()
+
+    if platform == "launchd":
+        plist_content = generate_launchd_plist()
+        LAUNCHD_PLIST_PATH.parent.mkdir(parents=True, exist_ok=True)
+        LAUNCHD_PLIST_PATH.write_text(plist_content)
+        console.print(f"[green]Created plist at {LAUNCHD_PLIST_PATH}[/green]")
+
+        try:
+            subprocess.run(
+                ["launchctl", "load", "-w", str(LAUNCHD_PLIST_PATH)],
+                check=True, capture_output=True, text=True,
+            )
+            console.print("[green]Service loaded and enabled[/green]")
+        except subprocess.CalledProcessError as e:
+            console.print(f"[red]Failed to load service: {e.stderr}[/red]")
+
+    elif platform == "systemd":
+        unit_content = generate_systemd_unit()
+        SYSTEMD_UNIT_PATH.parent.mkdir(parents=True, exist_ok=True)
+        SYSTEMD_UNIT_PATH.write_text(unit_content)
+        console.print(f"[green]Created unit at {SYSTEMD_UNIT_PATH}[/green]")
+
+        try:
+            subprocess.run(
+                ["systemctl", "--user", "daemon-reload"],
+                check=True, capture_output=True, text=True,
+            )
+            subprocess.run(
+                ["systemctl", "--user", "enable", "--now", "picobot"],
+                check=True, capture_output=True, text=True,
+            )
+            console.print("[green]Service enabled and started[/green]")
+        except subprocess.CalledProcessError as e:
+            console.print(f"[red]Failed to enable service: {e.stderr}[/red]")
+
+    else:
+        console.print(f"[red]Unsupported platform: {sys.platform}[/red]")
+        raise typer.Exit(1)
+
+
+@daemon_app.command("uninstall")
+def daemon_uninstall():
+    """Stop and remove OS service file."""
+    from picobot.daemon.service import (
+        LAUNCHD_PLIST_PATH,
+        SYSTEMD_UNIT_PATH,
+        get_service_platform,
+    )
+
+    platform = get_service_platform()
+
+    if platform == "launchd":
+        if LAUNCHD_PLIST_PATH.exists():
+            try:
+                subprocess.run(
+                    ["launchctl", "unload", str(LAUNCHD_PLIST_PATH)],
+                    check=True, capture_output=True, text=True,
+                )
+            except subprocess.CalledProcessError:
+                pass  # May already be unloaded
+            LAUNCHD_PLIST_PATH.unlink()
+            console.print("[green]Service unloaded and plist removed[/green]")
+        else:
+            console.print("[yellow]No plist found at {0}[/yellow]".format(LAUNCHD_PLIST_PATH))
+
+    elif platform == "systemd":
+        if SYSTEMD_UNIT_PATH.exists():
+            try:
+                subprocess.run(
+                    ["systemctl", "--user", "disable", "--now", "picobot"],
+                    check=True, capture_output=True, text=True,
+                )
+            except subprocess.CalledProcessError:
+                pass  # May already be stopped
+            SYSTEMD_UNIT_PATH.unlink()
+            try:
+                subprocess.run(
+                    ["systemctl", "--user", "daemon-reload"],
+                    check=True, capture_output=True, text=True,
+                )
+            except subprocess.CalledProcessError:
+                pass
+            console.print("[green]Service disabled and unit removed[/green]")
+        else:
+            console.print("[yellow]No unit found at {0}[/yellow]".format(SYSTEMD_UNIT_PATH))
+
+    else:
+        console.print(f"[red]Unsupported platform: {sys.platform}[/red]")
+        raise typer.Exit(1)
+
+
+@daemon_app.command("status")
+def daemon_status():
+    """Check daemon status."""
+    pid = _read_daemon_pid()
+    if pid:
+        console.print(f"[green]Daemon is running[/green] (PID {pid})")
+    else:
+        console.print("[dim]Daemon is not running[/dim]")
+
+    # Also check OS service status if available
+    from picobot.daemon.service import get_service_platform
+
+    platform = get_service_platform()
+    if platform == "launchd":
+        try:
+            result = subprocess.run(
+                ["launchctl", "list", "com.picobot.agent"],
+                capture_output=True, text=True,
+            )
+            if result.returncode == 0:
+                console.print("[green]launchd service: registered[/green]")
+            else:
+                console.print("[dim]launchd service: not registered[/dim]")
+        except FileNotFoundError:
+            pass
+    elif platform == "systemd":
+        try:
+            result = subprocess.run(
+                ["systemctl", "--user", "is-active", "picobot"],
+                capture_output=True, text=True,
+            )
+            state = result.stdout.strip()
+            if state == "active":
+                console.print(f"[green]systemd service: {state}[/green]")
+            else:
+                console.print(f"[dim]systemd service: {state}[/dim]")
+        except FileNotFoundError:
+            pass
+
+
+@daemon_app.command("logs")
+def daemon_logs(
+    lines: int = typer.Option(50, "--lines", "-n", help="Number of lines to show"),
+    follow: bool = typer.Option(False, "--follow", "-f", help="Follow log output"),
+):
+    """Tail the daemon log file."""
+    log_path = _DAEMON_LOG_PATH
+    if not log_path.exists():
+        console.print("[dim]No daemon log file found[/dim]")
+        raise typer.Exit()
+
+    cmd = ["tail", f"-n{lines}"]
+    if follow:
+        cmd.append("-f")
+    cmd.append(str(log_path))
+
+    try:
+        subprocess.run(cmd)
+    except KeyboardInterrupt:
+        pass
 
 
 if __name__ == "__main__":
