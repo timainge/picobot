@@ -2,7 +2,9 @@
 
 import asyncio
 import json
+import re
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
@@ -37,6 +39,7 @@ class SubagentManager:
         restrict_to_workspace: bool = False,
         allow_paths: list[str] | None = None,
         block_paths: list[str] | None = None,
+        max_depth: int = 2,
     ):
         from picobot.config.schema import ExecToolConfig
         self.provider = provider
@@ -47,26 +50,30 @@ class SubagentManager:
         self.restrict_to_workspace = restrict_to_workspace
         self.allow_paths = allow_paths or []
         self.block_paths = block_paths or []
+        self.max_depth = max_depth
         self._running_tasks: dict[str, asyncio.Task[None]] = {}
         self.registry = SubagentRegistry()
         self._session_key: str = "cli:direct"
         self.on_complete: Callable[[str, str], None] | None = None  # (label, result) callback
 
-    async def spawn(self, task: str, label: str | None = None) -> str:
+    async def spawn(self, task: str, label: str | None = None, depth: int = 1) -> str:
         """Spawn a subagent to execute a task in the background."""
         task_id = str(uuid.uuid4())[:8]
         display_label = label or task[:30] + ("..." if len(task) > 30 else "")
 
-        self.registry.register(task_id, display_label, task, self._session_key)
+        self.registry.register(task_id, display_label, task, self._session_key, depth=depth)
+
+        # Anchor the sub-agent in TODO.md
+        self._add_todo_anchor(task_id, display_label)
 
         bg_task = asyncio.create_task(
-            self._run_subagent(task_id, task, display_label)
+            self._run_subagent(task_id, task, display_label, depth)
         )
         self._running_tasks[task_id] = bg_task
         bg_task.add_done_callback(lambda _: self._running_tasks.pop(task_id, None))
 
-        logger.info(f"Spawned subagent [{task_id}]: {display_label}")
-        return f"Subagent [{display_label}] started (id: {task_id}). Results will be delivered on your next turn."
+        logger.info(f"Spawned subagent [{task_id}] at depth {depth}: {display_label}")
+        return f"Subagent [{display_label}] started (id: {task_id}, depth: {depth}). Results will be delivered on your next turn."
 
     async def wait_all(self, timeout: float = 300) -> None:
         """Wait for all running sub-agents to complete (or timeout)."""
@@ -78,7 +85,7 @@ class SubagentManager:
         except Exception:
             logger.debug("Error waiting for sub-agents")
 
-    async def _run_subagent(self, task_id: str, task: str, label: str) -> None:
+    async def _run_subagent(self, task_id: str, task: str, label: str, depth: int) -> None:
         """Execute the subagent task."""
         logger.info(f"Subagent [{task_id}] starting: {label}")
 
@@ -103,7 +110,16 @@ class SubagentManager:
             tools.register(WebFetchTool())
             tools.register(KBTool(workspace=self.workspace))
 
-            system_prompt = self._build_subagent_prompt()
+            # Sub-agents at depth < max_depth get the spawn tool (can nest further)
+            if depth < self.max_depth:
+                from picobot.agent.tools.spawn import SpawnTool
+                tools.register(SpawnTool(
+                    manager=self,
+                    current_depth=depth,
+                    max_depth=self.max_depth,
+                ))
+
+            system_prompt = self._build_subagent_prompt(depth)
             messages: list[dict[str, Any]] = [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": task},
@@ -155,6 +171,7 @@ class SubagentManager:
                 final_result = "Task completed but no final response was generated."
 
             self.registry.complete(task_id, final_result)
+            self._update_todo_anchor(task_id, label, "completed", final_result)
             logger.info(f"Subagent [{task_id}] completed: {final_result[:200]}")
 
             if self.on_complete:
@@ -162,6 +179,7 @@ class SubagentManager:
 
         except Exception as e:
             self.registry.fail(task_id, str(e))
+            self._update_todo_anchor(task_id, label, "failed", str(e))
             logger.error(f"Subagent [{task_id}] failed: {e}")
 
     _SUBAGENT_PREAMBLE = """# Sub-agent Mode
@@ -170,15 +188,42 @@ You are a sub-agent spawned by a parent picobot agent to complete a focused task
 
 - Stay focused on your assigned task — do not start unrelated work
 - Do not schedule cron jobs or modify heartbeat tasks
-- Do not spawn further sub-agents
 - When done, provide a clear, concise summary of what you accomplished and any issues encountered
 - Store important findings in the knowledge base (topic: projects or domains as appropriate)"""
 
-    def _build_subagent_prompt(self) -> str:
+    _SUBAGENT_PREAMBLE_LEAF = """# Sub-agent Mode (depth {depth}/{max_depth})
+
+You are a sub-agent spawned by a parent picobot agent to complete a focused task. You have the same tools and capabilities as the parent agent, with these constraints:
+
+- Stay focused on your assigned task — do not start unrelated work
+- Do not schedule cron jobs or modify heartbeat tasks
+- Do not spawn further sub-agents (maximum nesting depth reached)
+- When done, provide a clear, concise summary of what you accomplished and any issues encountered
+- Store important findings in the knowledge base (topic: projects or domains as appropriate)"""
+
+    _SUBAGENT_PREAMBLE_WITH_SPAWN = """# Sub-agent Mode (depth {depth}/{max_depth})
+
+You are a sub-agent spawned by a parent picobot agent to complete a focused task. You have the same tools and capabilities as the parent agent, with these constraints:
+
+- Stay focused on your assigned task — do not start unrelated work
+- Do not schedule cron jobs or modify heartbeat tasks
+- You can spawn further sub-agents if needed (you are at depth {depth} of {max_depth})
+- When done, provide a clear, concise summary of what you accomplished and any issues encountered
+- Store important findings in the knowledge base (topic: projects or domains as appropriate)"""
+
+    def _build_subagent_prompt(self, depth: int = 0) -> str:
         """Build a system prompt for the subagent using ContextBuilder parts."""
         ctx = ContextBuilder(self.workspace)
 
-        parts = [self._SUBAGENT_PREAMBLE]
+        # Choose appropriate preamble based on depth
+        if depth >= self.max_depth:
+            preamble = self._SUBAGENT_PREAMBLE_LEAF.format(depth=depth, max_depth=self.max_depth)
+        elif depth > 0:
+            preamble = self._SUBAGENT_PREAMBLE_WITH_SPAWN.format(depth=depth, max_depth=self.max_depth)
+        else:
+            preamble = self._SUBAGENT_PREAMBLE
+
+        parts = [preamble]
 
         # Core identity (workspace path, runtime info)
         parts.append(ctx._get_identity())
@@ -215,3 +260,50 @@ Skills with available="false" need dependencies installed first.
     def get_running_count(self) -> int:
         """Return the number of currently running subagents."""
         return len(self._running_tasks)
+
+    # -----------------------------------------------------------------------
+    # TODO anchoring: write/update sub-agent entries in workspace/TODO.md
+    # -----------------------------------------------------------------------
+
+    def _add_todo_anchor(self, task_id: str, label: str) -> None:
+        """Append a TODO item for a newly spawned sub-agent."""
+        todo_path = self.workspace / "TODO.md"
+        timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        line = f"- [ ] [subagent:{task_id}] {label} — awaiting result (spawned {timestamp})\n"
+        try:
+            if todo_path.exists():
+                content = todo_path.read_text(encoding="utf-8")
+                if not content.endswith("\n"):
+                    content += "\n"
+                content += line
+            else:
+                content = "# TODO\n\n" + line
+            todo_path.write_text(content, encoding="utf-8")
+        except OSError:
+            logger.debug(f"Failed to write TODO anchor for subagent {task_id}")
+
+    def _update_todo_anchor(self, task_id: str, label: str, status: str, result: str) -> None:
+        """Update the TODO item for a completed/failed sub-agent."""
+        todo_path = self.workspace / "TODO.md"
+        if not todo_path.exists():
+            return
+
+        try:
+            content = todo_path.read_text(encoding="utf-8")
+            # Match the line containing this sub-agent's anchor
+            pattern = re.compile(
+                rf"^- \[ \] \[subagent:{re.escape(task_id)}\] .+$",
+                re.MULTILINE,
+            )
+
+            if status == "completed":
+                summary = result[:200].replace("\n", " ")
+                replacement = f"- [x] [subagent:{task_id}] {label} — completed: {summary}"
+            else:
+                error_msg = result[:200].replace("\n", " ")
+                replacement = f"- [x] [subagent:{task_id}] {label} — FAILED: {error_msg}"
+
+            new_content = pattern.sub(replacement, content)
+            todo_path.write_text(new_content, encoding="utf-8")
+        except OSError:
+            logger.debug(f"Failed to update TODO anchor for subagent {task_id}")

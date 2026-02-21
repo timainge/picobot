@@ -29,7 +29,7 @@ class SubagentRegistry:
     def _save(self, entries: list[dict]) -> None:
         self._path.write_text(json.dumps(entries, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
-    def register(self, task_id: str, label: str, task: str, parent_session: str) -> None:
+    def register(self, task_id: str, label: str, task: str, parent_session: str, depth: int = 0) -> None:
         """Record a newly spawned sub-agent."""
         entries = self._load()
         entries.append({
@@ -39,6 +39,7 @@ class SubagentRegistry:
             "parent_session": parent_session,
             "status": "running",
             "result": None,
+            "depth": depth,
             "spawned_at": datetime.now(timezone.utc).isoformat(),
             "completed_at": None,
             "delivered": False,

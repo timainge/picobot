@@ -11,8 +11,10 @@ if TYPE_CHECKING:
 class SpawnTool(Tool):
     """Tool to spawn a subagent for background task execution."""
 
-    def __init__(self, manager: "SubagentManager"):
+    def __init__(self, manager: "SubagentManager", current_depth: int = 0, max_depth: int = 2):
         self._manager = manager
+        self._current_depth = current_depth
+        self._max_depth = max_depth
 
     @property
     def name(self) -> str:
@@ -45,4 +47,6 @@ class SpawnTool(Tool):
 
     async def execute(self, task: str, label: str | None = None, **kwargs: Any) -> str:
         """Spawn a subagent to execute the given task."""
-        return await self._manager.spawn(task=task, label=label)
+        if self._current_depth >= self._max_depth:
+            return f"Error: Maximum sub-agent depth ({self._max_depth}) reached. Cannot spawn further sub-agents."
+        return await self._manager.spawn(task=task, label=label, depth=self._current_depth + 1)
