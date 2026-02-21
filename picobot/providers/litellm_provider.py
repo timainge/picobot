@@ -96,12 +96,24 @@ class LiteLLMProvider(LLMProvider):
                 ))
 
         usage = {}
+        prompt_tokens = 0
+        completion_tokens = 0
+        total_tokens = 0
         if hasattr(response, "usage") and response.usage:
+            prompt_tokens = getattr(response.usage, "prompt_tokens", 0) or 0
+            completion_tokens = getattr(response.usage, "completion_tokens", 0) or 0
+            total_tokens = getattr(response.usage, "total_tokens", 0) or 0
             usage = {
-                "prompt_tokens": response.usage.prompt_tokens,
-                "completion_tokens": response.usage.completion_tokens,
-                "total_tokens": response.usage.total_tokens,
+                "prompt_tokens": prompt_tokens,
+                "completion_tokens": completion_tokens,
+                "total_tokens": total_tokens,
             }
+
+        # Extract cost from LiteLLM hidden params
+        cost_usd = 0.0
+        hidden = getattr(response, "_hidden_params", None)
+        if hidden and isinstance(hidden, dict):
+            cost_usd = hidden.get("response_cost", 0.0) or 0.0
 
         reasoning_content = getattr(message, "reasoning_content", None)
 
@@ -111,6 +123,10 @@ class LiteLLMProvider(LLMProvider):
             finish_reason=choice.finish_reason or "stop",
             usage=usage,
             reasoning_content=reasoning_content,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            total_tokens=total_tokens,
+            cost_usd=cost_usd,
         )
 
     async def chat_stream(

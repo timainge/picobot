@@ -29,6 +29,10 @@ class ToolCallLogger:
         self._turn = 0
         self._tool_call_count = 0
         self._pending: dict[str, tuple[dict, float]] = {}  # call_id -> (entry, start_time)
+        self._total_prompt_tokens = 0
+        self._total_completion_tokens = 0
+        self._total_tokens = 0
+        self._total_cost_usd = 0.0
 
     def _write(self, entry: dict) -> None:
         with open(self.log_path, "a", encoding="utf-8") as f:
@@ -47,12 +51,46 @@ class ToolCallLogger:
             "timestamp": self._now(),
         })
 
+    def record_turn_usage(self, prompt_tokens: int, completion_tokens: int, total_tokens: int, cost_usd: float) -> None:
+        """Record token usage for a single LLM turn and write to log."""
+        self._total_prompt_tokens += prompt_tokens
+        self._total_completion_tokens += completion_tokens
+        self._total_tokens += total_tokens
+        self._total_cost_usd += cost_usd
+        self._write({
+            "type": "turn_usage",
+            "session_key": self.session_key,
+            "turn": self._turn,
+            "tokens": {
+                "prompt": prompt_tokens,
+                "completion": completion_tokens,
+                "total": total_tokens,
+                "cost_usd": cost_usd,
+            },
+            "timestamp": self._now(),
+        })
+
+    def session_totals(self) -> dict:
+        """Return cumulative token counts and cost for the current session."""
+        return {
+            "prompt_tokens": self._total_prompt_tokens,
+            "completion_tokens": self._total_completion_tokens,
+            "total_tokens": self._total_tokens,
+            "cost_usd": self._total_cost_usd,
+        }
+
     def write_session_end(self, commit_sha: str | None = None) -> None:
         self._write({
             "type": "session_end",
             "session_key": self.session_key,
             "turns": self._turn,
             "tool_calls": self._tool_call_count,
+            "tokens": {
+                "prompt": self._total_prompt_tokens,
+                "completion": self._total_completion_tokens,
+                "total": self._total_tokens,
+                "cost_usd": self._total_cost_usd,
+            },
             "commit_sha": commit_sha,
             "timestamp": self._now(),
         })
