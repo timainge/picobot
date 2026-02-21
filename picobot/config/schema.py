@@ -13,6 +13,8 @@ class AgentDefaults(BaseModel):
     max_tokens: int = 8192
     temperature: float = 0.7
     max_tool_iterations: int = 20
+    token_budget: int = 128000
+    max_history_messages: int = 50
 
 
 class AgentsConfig(BaseModel):
