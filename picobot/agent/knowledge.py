@@ -1,6 +1,7 @@
 """Progressive knowledge base for structured agent memory."""
 
 import re
+import subprocess
 from datetime import datetime
 from pathlib import Path
 
@@ -161,6 +162,236 @@ class KnowledgeBase:
             readme = topic_dir / "README.md"
             if not readme.exists():
                 readme.write_text(self._topic_readme_content(topic), encoding="utf-8")
+
+    # ------------------------------------------------------------------
+    # Sync
+    # ------------------------------------------------------------------
+
+    DEFAULT_SHARING = {
+        "topics": {
+            "self": {"access": "private"},
+            "user": {"access": "private"},
+            "projects": {"access": "shared"},
+            "domains": {"access": "shared"},
+            "journal": {"access": "private"},
+        }
+    }
+
+    def sync(self, remote: str | None = None) -> str:
+        """
+        Sync the knowledge base with a git remote.
+
+        Workflow:
+        1. Ensure KB has its own git repo (separate from workspace git).
+        2. Update .gitignore based on sharing.yaml.
+        3. Commit any local changes.
+        4. If remote is configured, pull (with conflict resolution) then push.
+
+        Returns a human-readable status message.
+        """
+        if not self.base.exists():
+            return "Error: knowledge base not initialized. Run `picobot init` first."
+
+        lines = []
+
+        # 1. Ensure KB has its own git repo
+        git_dir = self.base / ".git"
+        if not git_dir.exists():
+            self._git("init")
+            lines.append("Initialized git repo in knowledge/")
+
+        # 2. Update .gitignore from sharing.yaml
+        self.update_gitignore()
+        lines.append("Updated .gitignore from sharing.yaml")
+
+        # 3. Commit local changes
+        status = self._git("status", "--porcelain")
+        if status:
+            self._git("add", "-A")
+            now = datetime.now().isoformat(timespec="seconds")
+            self._git("commit", "-m", f"kb sync {now}")
+            lines.append("Committed local changes")
+        else:
+            lines.append("No local changes to commit")
+
+        # 4. Remote sync
+        effective_remote = remote
+        if not effective_remote:
+            # Check if origin is already configured
+            existing = self._git("remote", "get-url", "origin")
+            if existing:
+                effective_remote = existing
+
+        if not effective_remote:
+            lines.append("No remote configured — local sync only")
+            return "\n".join(lines)
+
+        # Set/update remote
+        existing_remote = self._git("remote", "get-url", "origin")
+        if not existing_remote:
+            self._git("remote", "add", "origin", effective_remote)
+            lines.append(f"Added remote: {effective_remote}")
+        elif existing_remote != effective_remote:
+            self._git("remote", "set-url", "origin", effective_remote)
+            lines.append(f"Updated remote: {effective_remote}")
+
+        # Determine current branch
+        branch = self._git("rev-parse", "--abbrev-ref", "HEAD") or "main"
+
+        # Fetch from remote (fetch all refs, not a specific branch)
+        fetch_result = self._git("fetch", "origin")
+        if fetch_result is None:
+            # Remote may be empty (no commits) or unreachable.
+            # Try pushing directly — if remote is empty, this will work.
+            push_ok = self._git("push", "-u", "origin", branch)
+            if push_ok is not None:
+                lines.append("Pushed to remote (first push)")
+            else:
+                lines.append("Warning: remote may be unreachable")
+            return "\n".join(lines)
+
+        # Check if remote branch exists
+        remote_ref = self._git("rev-parse", "--verify", f"origin/{branch}")
+        if not remote_ref:
+            # Remote branch doesn't exist yet — just push
+            push_ok = self._git("push", "-u", "origin", branch)
+            if push_ok is not None:
+                lines.append("Pushed to remote (first push)")
+            else:
+                lines.append("Warning: push failed")
+            return "\n".join(lines)
+
+        # Merge with conflict resolution
+        merge_result = self._git("merge", f"origin/{branch}", "--no-edit")
+        if merge_result is None:
+            # Merge conflict — attempt resolution
+            resolved = self._resolve_conflicts()
+            if resolved:
+                lines.append(f"Resolved {resolved} conflict(s) using last-write-wins")
+            else:
+                # Abort merge if resolution failed
+                self._git("merge", "--abort")
+                lines.append("Warning: merge conflicts could not be resolved automatically")
+                return "\n".join(lines)
+
+        # Push
+        push_ok = self._git("push", "origin", branch)
+        if push_ok is not None:
+            lines.append("Pushed to remote")
+        else:
+            lines.append("Warning: push failed")
+
+        return "\n".join(lines)
+
+    def update_gitignore(self) -> None:
+        """
+        Read sharing.yaml and generate .gitignore to exclude private topics.
+
+        If sharing.yaml doesn't exist, creates it with defaults.
+        """
+        sharing_path = self.base / "sharing.yaml"
+        if not sharing_path.exists():
+            self.ensure_sharing_yaml()
+
+        sharing = yaml.safe_load(sharing_path.read_text(encoding="utf-8")) or {}
+        topics = sharing.get("topics", {})
+
+        private_topics = []
+        for topic_name, config in topics.items():
+            if config.get("access") == "private":
+                private_topics.append(topic_name)
+
+        # Build .gitignore
+        gitignore_lines = [
+            "# Auto-generated by picobot kb sync",
+            "# Private topics (from sharing.yaml)",
+        ]
+        for topic in sorted(private_topics):
+            gitignore_lines.append(f"{topic}/")
+
+        gitignore_lines.append("")
+        gitignore_path = self.base / ".gitignore"
+        gitignore_path.write_text("\n".join(gitignore_lines), encoding="utf-8")
+
+    def ensure_sharing_yaml(self) -> None:
+        """Create default sharing.yaml if it doesn't exist."""
+        sharing_path = self.base / "sharing.yaml"
+        if not sharing_path.exists():
+            content = yaml.dump(self.DEFAULT_SHARING, default_flow_style=False, sort_keys=False)
+            sharing_path.write_text(content, encoding="utf-8")
+
+    def _resolve_conflicts(self) -> int:
+        """
+        Resolve merge conflicts using last-write-wins on YAML frontmatter `updated` timestamp.
+
+        For each conflicting file:
+        - Parse both versions' YAML frontmatter
+        - Compare `updated` timestamps
+        - Keep the version with the newer timestamp
+        - If no frontmatter or no updated field, keep ours (local)
+
+        Returns the number of conflicts resolved, or 0 if resolution failed.
+        """
+        # Get list of conflicting files
+        status = self._git("diff", "--name-only", "--diff-filter=U")
+        if not status:
+            return 0
+
+        conflicting_files = [f.strip() for f in status.splitlines() if f.strip()]
+        resolved_count = 0
+
+        for rel_path in conflicting_files:
+            file_path = self.base / rel_path
+
+            # Get ours and theirs versions
+            ours = self._git("show", f":2:{rel_path}")  # stage 2 = ours
+            theirs = self._git("show", f":3:{rel_path}")  # stage 3 = theirs
+
+            if ours is None or theirs is None:
+                continue
+
+            # Parse frontmatter from both
+            ours_fm, _ = self._parse_frontmatter(ours)
+            theirs_fm, _ = self._parse_frontmatter(theirs)
+
+            ours_updated = ours_fm.get("updated", "")
+            theirs_updated = theirs_fm.get("updated", "")
+
+            # Pick winner: newer timestamp wins, default to ours
+            if theirs_updated > ours_updated:
+                # Accept theirs
+                file_path.write_text(theirs, encoding="utf-8")
+            else:
+                # Accept ours (or equal)
+                file_path.write_text(ours, encoding="utf-8")
+
+            self._git("add", rel_path)
+            resolved_count += 1
+
+        if resolved_count > 0:
+            self._git("commit", "--no-edit", "-m", "resolved conflicts (last-write-wins)")
+
+        return resolved_count
+
+    def _git(self, *args: str) -> str | None:
+        """
+        Run a git command in the knowledge base directory.
+
+        Returns stdout on success, empty string on success with no output,
+        or None on failure.
+        """
+        try:
+            result = subprocess.run(
+                ["git", "-C", str(self.base), *args],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            if result.returncode != 0:
+                return None
+            return result.stdout.strip()
+        except Exception:
+            return None
 
     # ------------------------------------------------------------------
     # Internal: parsing

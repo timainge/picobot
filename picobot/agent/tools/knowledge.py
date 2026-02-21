@@ -23,7 +23,8 @@ class KBTool(Tool):
             "Structured knowledge base for persistent memory. "
             "Actions: search (find entries), read (read an entry by path), "
             "store (save new knowledge — always search first to avoid duplicates), "
-            "topics (list available topics)."
+            "topics (list available topics), "
+            "sync (sync KB with configured git remote)."
         )
 
     @property
@@ -33,7 +34,7 @@ class KBTool(Tool):
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["read", "store", "search", "topics"],
+                    "enum": ["read", "store", "search", "topics", "sync"],
                     "description": "Action to perform",
                 },
                 "path": {
@@ -98,4 +99,7 @@ class KBTool(Tool):
         elif action == "topics":
             return self._kb.topics()
 
-        return f"Unknown action: {action}. Use: read, store, search, topics"
+        elif action == "sync":
+            return self._kb.sync()
+
+        return f"Unknown action: {action}. Use: read, store, search, topics, sync"

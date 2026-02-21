@@ -36,6 +36,9 @@ app = typer.Typer(
 cron_app = typer.Typer(name="cron", help="Manage scheduled jobs.")
 app.add_typer(cron_app)
 
+kb_app = typer.Typer(name="kb", help="Knowledge base management.")
+app.add_typer(kb_app)
+
 console = Console()
 EXIT_COMMANDS = {"exit", "quit", "/exit", "/quit", ":q"}
 
@@ -514,6 +517,7 @@ After completing active tasks above, briefly reflect:
     from picobot.agent.knowledge import KnowledgeBase
     kb = KnowledgeBase(workspace=workspace)
     kb.ensure_structure()
+    kb.ensure_sharing_yaml()
     console.print("  [dim]Created knowledge/ directory[/dim]")
 
     # Seed builtin skills into workspace (agent can edit these)
@@ -844,6 +848,28 @@ def cron_run(
         console.print(f"[green]Job {job_id} executed[/green]")
     else:
         console.print(f"[red]Job {job_id} not found or disabled[/red]")
+
+
+# ============================================================================
+# Knowledge Base Commands
+# ============================================================================
+
+
+@kb_app.command("sync")
+def kb_sync(
+    remote: str = typer.Option(None, "--remote", "-r", help="Git remote URL for KB sync"),
+):
+    """Sync the knowledge base with a git remote."""
+    from picobot.agent.knowledge import KnowledgeBase
+    from picobot.config.loader import load_config
+
+    config = load_config()
+    workspace = config.workspace_path
+    kb = KnowledgeBase(workspace=workspace)
+
+    effective_remote = remote or config.knowledge.remote
+    result = kb.sync(remote=effective_remote)
+    console.print(result)
 
 
 if __name__ == "__main__":
