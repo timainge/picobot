@@ -15,6 +15,7 @@ from picobot.agent.events import (
     ToolCallStart,
 )
 from picobot.agent.subagent import SubagentManager
+from picobot.agent.tools.browser import PLAYWRIGHT_AVAILABLE
 from picobot.agent.tools.cron import CronTool
 from picobot.agent.tools.filesystem import EditFileTool, ListDirTool, ReadFileTool, WriteFileTool
 from picobot.agent.tools.knowledge import KBTool
@@ -55,6 +56,7 @@ class AgentLoop:
         firecrawl_api_key: str | None = None,
         session_manager: SessionManager | None = None,
         cron_service: Any = None,
+        browser_config: Any = None,
     ):
         from picobot.config.schema import ExecToolConfig
         self.provider = provider
@@ -76,6 +78,18 @@ class AgentLoop:
             allow_paths=self.allow_paths,
             block_paths=self.block_paths,
         )
+
+        self.browser_manager = None
+        if PLAYWRIGHT_AVAILABLE:
+            from picobot.config.schema import BrowserConfig
+            browser_cfg = browser_config or BrowserConfig()
+            from picobot.agent.tools.browser import BrowserManager
+            self.browser_manager = BrowserManager(
+                headless=browser_cfg.headless,
+                timeout=browser_cfg.timeout,
+                viewport_width=browser_cfg.viewportWidth,
+                viewport_height=browser_cfg.viewportHeight,
+            )
 
         self.context = ContextBuilder(workspace)
         self.sessions = session_manager or SessionManager(workspace)
@@ -118,6 +132,10 @@ class AgentLoop:
         self.tools.register(spawn_tool)
 
         self.tools.register(KBTool(workspace=self.workspace))
+
+        if self.browser_manager is not None:
+            from picobot.agent.tools.browser import BrowserTool
+            self.tools.register(BrowserTool(self.browser_manager))
 
         if self.cron_service:
             self.tools.register(CronTool(cron_service=self.cron_service))
@@ -273,66 +291,71 @@ class AgentLoop:
         final_content = None
         last_tool_content = None  # text returned alongside tool calls
 
-        while iteration < self.max_iterations:
-            iteration += 1
-            tc_logger.set_turn(iteration)
+        try:
+            while iteration < self.max_iterations:
+                iteration += 1
+                tc_logger.set_turn(iteration)
 
-            # Get LLM response — streaming if callback provided, otherwise blocking
-            if on_event:
-                response = await self._stream_turn(messages, _log_event)
-            else:
-                response = await self.provider.chat(
-                    messages=messages,
-                    tools=self.tools.get_definitions(),
-                    model=self.model,
-                    max_tokens=self.max_tokens,
-                )
-
-            if response.has_tool_calls:
-                # Track text the LLM returned alongside tool calls
-                if response.content:
-                    last_tool_content = response.content
-
-                tool_call_dicts = [
-                    {
-                        "id": tc.id,
-                        "type": "function",
-                        "function": {
-                            "name": tc.name,
-                            "arguments": json.dumps(tc.arguments),
-                        },
-                    }
-                    for tc in response.tool_calls
-                ]
-                messages = self.context.add_assistant_message(
-                    messages, response.content, tool_call_dicts,
-                    reasoning_content=response.reasoning_content,
-                )
-
-                for tool_call in response.tool_calls:
-                    args_str = json.dumps(tool_call.arguments, ensure_ascii=False)
-                    logger.info(f"Tool call: {tool_call.name}({args_str[:200]})")
-
-                    await _log_event(ToolCallStart(
-                        id=tool_call.id,
-                        name=tool_call.name,
-                        arguments=tool_call.arguments,
-                    ))
-
-                    result = await self.tools.execute(tool_call.name, tool_call.arguments)
-
-                    await _log_event(ToolCallDone(
-                        id=tool_call.id,
-                        name=tool_call.name,
-                        result=result,
-                    ))
-
-                    messages = self.context.add_tool_result(
-                        messages, tool_call.id, tool_call.name, result,
+                # Get LLM response — streaming if callback provided, otherwise blocking
+                if on_event:
+                    response = await self._stream_turn(messages, _log_event)
+                else:
+                    response = await self.provider.chat(
+                        messages=messages,
+                        tools=self.tools.get_definitions(),
+                        model=self.model,
+                        max_tokens=self.max_tokens,
                     )
-            else:
-                final_content = response.content
-                break
+
+                if response.has_tool_calls:
+                    # Track text the LLM returned alongside tool calls
+                    if response.content:
+                        last_tool_content = response.content
+
+                    tool_call_dicts = [
+                        {
+                            "id": tc.id,
+                            "type": "function",
+                            "function": {
+                                "name": tc.name,
+                                "arguments": json.dumps(tc.arguments),
+                            },
+                        }
+                        for tc in response.tool_calls
+                    ]
+                    messages = self.context.add_assistant_message(
+                        messages, response.content, tool_call_dicts,
+                        reasoning_content=response.reasoning_content,
+                    )
+
+                    for tool_call in response.tool_calls:
+                        args_str = json.dumps(tool_call.arguments, ensure_ascii=False)
+                        logger.info(f"Tool call: {tool_call.name}({args_str[:200]})")
+
+                        await _log_event(ToolCallStart(
+                            id=tool_call.id,
+                            name=tool_call.name,
+                            arguments=tool_call.arguments,
+                        ))
+
+                        result = await self.tools.execute(tool_call.name, tool_call.arguments)
+
+                        await _log_event(ToolCallDone(
+                            id=tool_call.id,
+                            name=tool_call.name,
+                            result=result,
+                        ))
+
+                        messages = self.context.add_tool_result(
+                            messages, tool_call.id, tool_call.name, result,
+                        )
+                else:
+                    final_content = response.content
+                    break
+        finally:
+            # Close browser if it was launched during this session
+            if self.browser_manager is not None and self.browser_manager.is_launched:
+                await self.browser_manager.close()
 
         # Fallback chain: explicit final → last intermediate text → generic done
         if not final_content:
