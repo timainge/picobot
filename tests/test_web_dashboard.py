@@ -393,52 +393,46 @@ def test_data_read_recent_logs_valid(tmp_path):
     logs_dir.mkdir(parents=True)
     lines = "\n".join(json.dumps(e) for e in MOCK_LOGS)
     (logs_dir / "session.jsonl").write_text(lines)
-    with patch("picobot.dashboard.data.DATA_DIR", tmp_path / "data"):
-        from picobot.dashboard.data import read_recent_logs
-        result = read_recent_logs()
-        assert len(result) == 2
-        # Should be sorted by timestamp descending
-        assert result[0]["tool_name"] == "exec"
+    from picobot.dashboard.data import read_recent_logs
+    result = read_recent_logs(logs_dir=logs_dir)
+    assert len(result) == 2
+    # read_recent_logs returns chronological order (oldest first)
+    assert result[0]["tool_name"] == "read_file"
 
 
 def test_data_read_kb_tree_missing_dir(tmp_path):
-    """read_kb_tree returns [] when knowledge dir does not exist."""
-    with patch("picobot.dashboard.data.WORKSPACE_DIR", tmp_path / "workspace"):
-        from picobot.dashboard.data import read_kb_tree
-        assert read_kb_tree() == []
+    """read_kb_tree returns {} when knowledge dir does not exist."""
+    from picobot.dashboard.data import read_kb_tree
+    assert read_kb_tree(knowledge_dir=tmp_path / "nonexistent") == {}
 
 
 def test_data_read_kb_tree_valid(tmp_path):
-    """read_kb_tree lists topic directories and their entries."""
-    kb_dir = tmp_path / "workspace" / "knowledge"
+    """read_kb_tree lists topic directories and their entry counts."""
+    kb_dir = tmp_path / "knowledge"
     (kb_dir / "journal").mkdir(parents=True)
     (kb_dir / "journal" / "README.md").write_text("# Journal")
     (kb_dir / "journal" / "note.md").write_text("# Note")
     (kb_dir / "self").mkdir(parents=True)
     (kb_dir / "self" / "README.md").write_text("# Self")
-    with patch("picobot.dashboard.data.WORKSPACE_DIR", tmp_path / "workspace"):
-        from picobot.dashboard.data import read_kb_tree
-        result = read_kb_tree()
-        assert len(result) == 2
-        names = [t["name"] for t in result]
-        assert "journal" in names
-        assert "self" in names
-        journal = next(t for t in result if t["name"] == "journal")
-        assert len(journal["entries"]) == 1
-        assert "journal/note.md" in journal["entries"][0]
+    from picobot.dashboard.data import read_kb_tree
+    result = read_kb_tree(knowledge_dir=kb_dir)
+    assert isinstance(result, dict)
+    assert len(result) == 2
+    assert "journal" in result
+    assert "self" in result
+    # journal has 1 .md file (excluding README.md)
+    assert result["journal"] == 1
+    # self has 0 .md files (only README.md)
+    assert result["self"] == 0
 
 
 def test_data_read_daemon_status(tmp_path):
-    """read_daemon_status returns a status dict."""
-    with patch("picobot.dashboard.data.PICOBOT_HOME", tmp_path):
-        with patch("picobot.dashboard.data.WORKSPACE_DIR", tmp_path / "workspace"):
-            with patch("picobot.dashboard.data.DATA_DIR", tmp_path / "data"):
-                from picobot.dashboard.data import read_daemon_status
-                result = read_daemon_status()
-                assert result["config_exists"] is False
-                assert result["workspace_exists"] is False
-                assert result["subagent_count"] == 0
-                assert result["cron_job_count"] == 0
+    """read_daemon_status returns a status dict with running and pid."""
+    from picobot.dashboard.data import read_daemon_status
+    # Non-existent PID file → not running
+    result = read_daemon_status(pid_path=tmp_path / "nonexistent.pid")
+    assert result["running"] is False
+    assert result["pid"] is None
 
 
 def test_data_read_todo_missing(tmp_path):
