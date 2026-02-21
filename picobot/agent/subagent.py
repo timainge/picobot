@@ -10,6 +10,7 @@ from loguru import logger
 
 from picobot.agent.context import ContextBuilder
 from picobot.agent.registry import SubagentRegistry
+from picobot.agent.tools.browser import PLAYWRIGHT_AVAILABLE
 from picobot.agent.tools.filesystem import EditFileTool, ListDirTool, ReadFileTool, WriteFileTool
 from picobot.agent.tools.knowledge import KBTool
 from picobot.agent.tools.pathguard import PathGuard
@@ -81,6 +82,7 @@ class SubagentManager:
     async def _run_subagent(self, task_id: str, task: str, label: str) -> None:
         """Execute the subagent task."""
         logger.info(f"Subagent [{task_id}] starting: {label}")
+        browser_manager = None
 
         try:
             guard = PathGuard(
@@ -102,6 +104,11 @@ class SubagentManager:
             tools.register(WebSearchTool(api_key=self.brave_api_key))
             tools.register(WebFetchTool())
             tools.register(KBTool(workspace=self.workspace))
+
+            if PLAYWRIGHT_AVAILABLE:
+                from picobot.agent.tools.browser import BrowserManager, BrowserTool
+                browser_manager = BrowserManager()
+                tools.register(BrowserTool(browser_manager))
 
             system_prompt = self._build_subagent_prompt()
             messages: list[dict[str, Any]] = [
@@ -163,6 +170,9 @@ class SubagentManager:
         except Exception as e:
             self.registry.fail(task_id, str(e))
             logger.error(f"Subagent [{task_id}] failed: {e}")
+        finally:
+            if browser_manager is not None and browser_manager.is_launched:
+                await browser_manager.close()
 
     _SUBAGENT_PREAMBLE = """# Sub-agent Mode
 

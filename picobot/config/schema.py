@@ -54,10 +54,19 @@ class ExecToolConfig(BaseModel):
     timeout: int = 60
 
 
+class BrowserConfig(BaseModel):
+    """Browser tool configuration."""
+    headless: bool = True
+    timeout: int = 30000      # ms, default page timeout
+    viewportWidth: int = 1280
+    viewportHeight: int = 720
+
+
 class ToolsConfig(BaseModel):
     """Tools configuration."""
     web: WebToolsConfig = Field(default_factory=WebToolsConfig)
     exec: ExecToolConfig = Field(default_factory=ExecToolConfig)
+    browser: BrowserConfig = Field(default_factory=BrowserConfig)
     restrict_to_workspace: bool = False
     allow_paths: list[str] = Field(default_factory=list)
     block_paths: list[str] = Field(default_factory=list)
