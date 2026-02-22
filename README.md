@@ -91,7 +91,7 @@ Picobot started as a research fork of nanobot. The core change was cutting 70% o
 
 **Added**: Progressive knowledge base with YAML frontmatter and two-phase search. Self-improvement skills. Token budget management and error recovery. Browser automation via Playwright. Sub-agent depth tracking and context anchoring. TUI and web dashboards. Daemon mode. JSON-over-stdio protocol. KB git sync. Accessibility and test automation skills. Structured tracing.
 
-See [docs/features.md](docs/features.md) for detailed rationale behind each feature.
+See the [full documentation](docs/index.md) for detailed guides on every feature.
 
 ## Configuration
 
