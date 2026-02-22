@@ -6,7 +6,7 @@ Research fork of HKUDS/nanobot focused on agent loop reliability and knowledge a
 
 ```
 uv pip install -e ".[dev]"   # install (use uv, not pip)
-pytest tests/ -v              # run tests (98 tests)
+pytest tests/ -v              # run tests (340 tests)
 ruff check picobot/ tests/    # lint
 ruff check --fix picobot/     # auto-fix lint issues
 picobot init                  # init config + workspace + KB
@@ -15,25 +15,28 @@ picobot clean                 # remove runtime artifacts (logs, sessions, histor
 picobot agent -m "hello"      # single message
 picobot agent --stream --show-tools  # stream + tool visibility
 picobot agent                  # interactive REPL
+picobot dashboard              # TUI dashboard
+picobot daemon run             # run daemon (foreground)
+picobot kb sync                # sync KB with git remote
 ```
 
 ## Architecture
 
+See [docs/architecture.md](docs/architecture.md) for full module map.
+
+Key entry points:
 - `picobot/agent/loop.py` — ReAct loop, `process_direct()` is the primary interface
-- `picobot/agent/context.py` — system prompt assembly (identity + knowledge + skills + TODOs)
-- `picobot/agent/knowledge.py` — progressive knowledge base (structured topics, YAML frontmatter, two-phase search)
-- `picobot/agent/subagent.py` — background sub-agent execution with registry-based result tracking
-- `picobot/agent/registry.py` — persistent sub-agent registry (spawn/complete/fail/deliver)
-- `picobot/agent/tools/` — tool implementations (filesystem, shell, web, cron, spawn, kb)
-- `picobot/workspace/tracker.py` — tool call JSONL logger + workspace git wrapper
-- `picobot/cron/service.py` — scheduling engine, persists to ~/.picobot/data/cron/jobs.json
-- `picobot/cli/commands.py` — CLI entry point (typer app: init, wipe, clean, agent, status, cron)
+- `picobot/agent/context.py` — system prompt assembly
+- `picobot/agent/knowledge.py` — progressive KB with git sync
+- `picobot/agent/subagent.py` — sub-agent execution with depth tracking
+- `picobot/agent/budget.py` — token budget management
+- `picobot/agent/tools/` — tool implementations (filesystem, shell, web, browser, cron, spawn, kb)
+- `picobot/cli/commands.py` — CLI entry point (typer app)
 - `picobot/config/schema.py` — Pydantic config models
-- `picobot/providers/litellm_provider.py` — LLM abstraction via LiteLLM
 
 Config: `~/.picobot/config.json`, workspace: `~/.picobot/workspace/`, knowledge: `~/.picobot/workspace/knowledge/`, sessions: `~/.picobot/sessions/`
 
-Data: `~/.picobot/data/logs/*.jsonl` (tool call logs), `~/.picobot/data/subagents/registry.json` (sub-agent registry), `~/.picobot/data/cron/jobs.json` (cron jobs)
+Data: `~/.picobot/data/logs/*.jsonl` (tool call logs), `~/.picobot/data/subagents/registry.json` (sub-agent registry), `~/.picobot/data/cron/jobs.json` (cron jobs), `~/.picobot/data/traces/traces.jsonl` (execution traces)
 
 ## Code Style
 
@@ -50,6 +53,7 @@ Data: `~/.picobot/data/logs/*.jsonl` (tool call logs), `~/.picobot/data/subagent
 - Use `uv` for all Python tooling, not pip. Venv at `.venv/`
 - Skills frontmatter uses simple line-by-line YAML parser (no nested structures). `always` flag goes in `metadata: '{"picobot": {"always": true}}'` JSON string, not as a top-level key
 - Workspace is git-tracked — `WorkspaceGit` auto-commits at session boundaries. `picobot wipe` destroys `.git` and re-inits
+- Browser tool requires `playwright` optional dependency — guarded by `PLAYWRIGHT_AVAILABLE` sentinel
 
 ## Knowledge Base
 
@@ -61,23 +65,16 @@ The `kb` tool is the agent's persistent memory. No legacy `memory.py` — KB is 
 - Duplicate detection on store (title >60% overlap or content >70% overlap)
 - Root `README.md` is injected into every system prompt as context summary
 - Per-topic `README.md` files contain Handlebars write templates
+- Git sync via `picobot kb sync` with `sharing.yaml` for topic-level privacy
 
 ## Sub-agents
 
-- `spawn` tool creates background sub-agents with isolated context (identity + bootstrap + KB + skills, no cron/spawn/TODO)
+- `spawn` tool creates background sub-agents with isolated context (identity + bootstrap + KB + skills, no cron/spawn at max depth)
+- Depth tracking prevents infinite recursion (configurable max, default 2)
 - Results tracked in `~/.picobot/data/subagents/registry.json` — complete/fail status, delivered flag
 - Pending results injected as prefix to user message on next `process_direct()` call
+- TODO.md anchoring: entries created on spawn, updated on completion/failure
 - Console notification on completion in interactive mode
-- Message mode (`-m`) waits up to 5min for running sub-agents before exiting
-
-## Workspace Templates
-
-`picobot init`/`wipe` creates these in `~/.picobot/workspace/`:
-- `IDENTITY.md` — agent identity with `{{timestamp}}`, `{{runtime}}`, `{{workspace_path}}` placeholders
-- `AGENTS.md` — behavioral instructions (review before creating, plan multi-step work, TODO usage, sub-agent delegation)
-- `SOUL.md`, `USER.md` — personality and user info
-- `TODO.md` — task tracking (injected into system prompt every turn)
-- `HEARTBEAT.md` — periodic task file checked by heartbeat cron job
 
 ## Messaging (SCRATCH.md)
 
@@ -91,10 +88,14 @@ The `kb` tool is the agent's persistent memory. No legacy `memory.py` — KB is 
 
 When a task is well-defined (TASK files, ROADMAP items, SCRATCH.md TODOs), proceed autonomously:
 - After parallel agents complete: merge worktrees, resolve conflicts, run tests, clean up branches — don't wait for approval
-- After implementing features: update ROADMAP.md status, run lint+tests, fix issues — don't ask "should I continue?"
+- After implementing features: update docs, run lint+tests, fix issues — don't ask "should I continue?"
 - Multi-step workflows: if the user gave a clear end goal, keep going through intermediate steps
 - Only pause to ask when there's genuine ambiguity about intent or a destructive/irreversible action
 
-## Phase Status
+## Docs
 
-See ROADMAP.md for details. Phases 1-7 done. Phases 8-9 TODO.
+- `docs/roadmap.md` — completed phases and upcoming plans
+- `docs/architecture.md` — full module map and system design
+- `docs/features.md` — feature rationale and design decisions
+
+Phases 1-7 done. Phases 8-9 TODO.
