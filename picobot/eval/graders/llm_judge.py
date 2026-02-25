@@ -1,0 +1,161 @@
+"""LLM-as-judge grader for open-ended eval tasks."""
+
+from __future__ import annotations
+
+import json
+import logging
+from pathlib import Path
+
+import yaml
+
+from picobot.agent.result import AgentResult
+from picobot.eval.graders.deterministic import GradeResult
+from picobot.eval.schema import EvalTask
+
+logger = logging.getLogger(__name__)
+
+JUDGE_SYSTEM_PROMPT = """You are an expert evaluator assessing an AI agent's output.
+
+You will be given:
+1. The task instruction the agent was given
+2. The agent's output
+3. A scoring rubric with criteria
+
+Evaluate the agent's output against each criterion. Think step by step.
+
+Respond with ONLY valid JSON in this exact format:
+{
+    "reasoning": "Your detailed reasoning about how well the agent performed",
+    "verdict": "pass" or "fail",
+    "score": <integer 0 to 2>
+}
+
+Score guide:
+- 2 = Excellent: fully meets all criteria
+- 1 = Acceptable: meets most criteria with minor issues
+- 0 = Failing: does not meet key criteria"""
+
+JUDGE_USER_TEMPLATE = """## Task Instruction
+{instruction}
+
+## Agent Output
+{output}
+
+## Scoring Rubric
+{rubric_text}
+
+Evaluate the agent's output against the rubric criteria. Return JSON only."""
+
+
+class LLMJudgeGrader:
+    """Grader that uses an LLM to judge open-ended task output."""
+
+    def __init__(self, provider=None, model: str | None = None):
+        self._provider = provider
+        self._model = model or "anthropic/claude-haiku-4-5-20251001"
+
+    @property
+    def provider(self):
+        return self._provider
+
+    @provider.setter
+    def provider(self, value):
+        self._provider = value
+
+    def _load_rubric(self, rubric_ref: str) -> str:
+        """Load rubric text from YAML file path or return inline rubric."""
+        rubric_path = Path(__file__).parent.parent / "rubrics" / rubric_ref
+        if rubric_path.exists():
+            with open(rubric_path) as f:
+                rubric_data = yaml.safe_load(f)
+            lines = [f"Family: {rubric_data.get('family', 'unknown')}"]
+            lines.append(f"Scoring: {rubric_data.get('scoring', 'binary')}")
+            for c in rubric_data.get("criteria", []):
+                lines.append(f"\nCriterion: {c['name']} (weight: {c.get('weight', 1.0)})")
+                lines.append(f"Description: {c['description']}")
+                for level, desc in c.get("levels", {}).items():
+                    lines.append(f"  {level}: {desc}")
+            return "\n".join(lines)
+        return rubric_ref
+
+    def grade(self, task: EvalTask, result: AgentResult, workspace: Path) -> GradeResult:
+        """Grade using LLM judge. Runs synchronously via asyncio."""
+        import asyncio
+
+        if self._provider is None:
+            return GradeResult(
+                passed=False,
+                score=0.0,
+                detail="LLM judge grader has no provider configured",
+            )
+
+        rubric_text = self._load_rubric(task.grader.rubric or "No specific rubric provided.")
+
+        user_msg = JUDGE_USER_TEMPLATE.format(
+            instruction=task.instruction,
+            output=str(result),
+            rubric_text=rubric_text,
+        )
+
+        messages = [
+            {"role": "system", "content": JUDGE_SYSTEM_PROMPT},
+            {"role": "user", "content": user_msg},
+        ]
+
+        model = task.grader.judge_model or self._model
+
+        try:
+            try:
+                asyncio.get_running_loop()
+                # We're inside a running event loop — run in a thread
+                import concurrent.futures
+                with concurrent.futures.ThreadPoolExecutor() as pool:
+                    response = pool.submit(
+                        asyncio.run,
+                        self._provider.chat(messages=messages, model=model, temperature=0.0),
+                    ).result(timeout=60)
+            except RuntimeError:
+                # No running loop — safe to call asyncio.run directly
+                response = asyncio.run(
+                    self._provider.chat(messages=messages, model=model, temperature=0.0),
+                )
+
+            content = response.content or ""
+            json_str = content
+            if "```" in content:
+                parts = content.split("```")
+                for part in parts[1:]:
+                    cleaned = part.strip()
+                    if cleaned.startswith("json"):
+                        cleaned = cleaned[4:]
+                    cleaned = cleaned.strip()
+                    if cleaned.startswith("{"):
+                        json_str = cleaned
+                        break
+            elif not content.strip().startswith("{"):
+                start = content.find("{")
+                end = content.rfind("}") + 1
+                if start >= 0 and end > start:
+                    json_str = content[start:end]
+
+            parsed = json.loads(json_str)
+            verdict = parsed.get("verdict", "fail")
+            score = parsed.get("score", 0)
+            reasoning = parsed.get("reasoning", "No reasoning provided")
+
+            max_score = 2
+            normalized_score = score / max_score if max_score > 0 else 0.0
+
+            return GradeResult(
+                passed=verdict == "pass",
+                score=normalized_score,
+                detail=reasoning,
+            )
+
+        except Exception as exc:
+            logger.error(f"LLM judge failed: {exc}")
+            return GradeResult(
+                passed=False,
+                score=0.0,
+                detail=f"Judge error: {exc}",
+            )

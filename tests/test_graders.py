@@ -329,5 +329,7 @@ def test_get_grader_dispatch():
 
 
 def test_get_grader_unknown():
+    # Use model_construct to bypass pydantic validation for a truly unknown type
+    config = GraderConfig.model_construct(type="no_such_grader")
     with pytest.raises(ValueError, match="Unknown grader type"):
-        get_grader(GraderConfig(type="llm_judge"))  # type: ignore[arg-type]
+        get_grader(config)
