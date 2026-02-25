@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import json
+import time
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,7 @@ from picobot.agent.events import (
     ToolCallDone,
     ToolCallStart,
 )
+from picobot.agent.result import AgentResult
 from picobot.agent.subagent import SubagentManager
 from picobot.agent.tools.browser import PLAYWRIGHT_AVAILABLE
 from picobot.agent.tools.cron import CronTool
@@ -333,13 +335,14 @@ class AgentLoop:
         content: str,
         session_key: str = "cli:direct",
         on_event: EventCallback = None,
-    ) -> str:
+    ) -> AgentResult:
         """
         Process a message and return the response.
 
         This is the primary interface for CLI and programmatic usage.
         Pass on_event to receive streaming text, reasoning, and tool call events.
         """
+        start_time = time.monotonic()
         preview = content[:80] + "..." if len(content) > 80 else content
         logger.info(f"Processing: {preview}")
 
@@ -513,4 +516,14 @@ class AgentLoop:
         session.add_message("assistant", final_content)
         self.sessions.save(session)
 
-        return final_content
+        totals = tc_logger.session_totals()
+        return AgentResult(
+            response=final_content,
+            prompt_tokens=totals["prompt_tokens"],
+            completion_tokens=totals["completion_tokens"],
+            total_tokens=totals["total_tokens"],
+            cost_usd=totals["cost_usd"],
+            tool_calls=tc_logger._tool_call_count,
+            iterations=iteration,
+            elapsed_seconds=round(time.monotonic() - start_time, 2),
+        )

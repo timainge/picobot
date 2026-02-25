@@ -160,7 +160,7 @@ async def test_process_direct_logs_tool_calls(tmp_path):
     finally:
         loop_mod.Path.home = orig_home
 
-    assert response == "Done."
+    assert str(response) == "Done."
 
     # Find the log file
     log_dir = tmp_path / ".picobot" / "data" / "logs"

@@ -222,7 +222,7 @@ async def test_tool_execution_error_recovery(tmp_path):
     provider = ToolErrorProvider()
     loop = AgentLoop(provider=provider, workspace=tmp_path)
     response = await loop.process_direct("test error recovery", "test:error")
-    assert response == "Handled the error."
+    assert str(response) == "Handled the error."
 
 
 async def test_stuck_detection(tmp_path):
@@ -250,7 +250,7 @@ async def test_llm_transient_error_retry(tmp_path):
     )
     loop = AgentLoop(provider=provider, workspace=tmp_path)
     response = await loop.process_direct("test retry", "test:retry")
-    assert response == "Recovered!"
+    assert str(response) == "Recovered!"
     assert provider._call_count == 2  # initial + 1 retry
 
 
@@ -268,7 +268,7 @@ async def test_llm_non_transient_error_fails(tmp_path):
     loop = AgentLoop(provider=provider, workspace=tmp_path)
     response = await loop.process_direct("test fail", "test:fail")
     # Should get error message after max consecutive errors
-    assert "error" in response.lower() or "invalid model" in response.lower()
+    assert "error" in str(response).lower() or "invalid model" in str(response).lower()
 
 
 async def test_max_consecutive_errors_breaks_loop(tmp_path):
@@ -286,7 +286,7 @@ async def test_max_consecutive_errors_breaks_loop(tmp_path):
     provider = ErrorProvider(errors=errors)
     loop = AgentLoop(provider=provider, workspace=tmp_path)
     response = await loop.process_direct("test max errors", "test:maxerr")
-    assert "consecutive" in response.lower() or "error" in response.lower()
+    assert "consecutive" in str(response).lower() or "error" in str(response).lower()
 
 
 # ===========================================================================
@@ -546,7 +546,7 @@ async def test_budget_wired_into_loop(tmp_path):
 
     # Normal processing should work
     response = await loop.process_direct("hello", "test:budget")
-    assert response == "ok"
+    assert str(response) == "ok"
 
 
 async def test_tool_result_truncation_in_loop(tmp_path):
@@ -581,7 +581,7 @@ async def test_tool_result_truncation_in_loop(tmp_path):
     provider = LargeToolProvider()
     loop = AgentLoop(provider=provider, workspace=tmp_path)
     response = await loop.process_direct("test truncation", "test:trunc")
-    assert response == "done"
+    assert str(response) == "done"
 
 
 # ===========================================================================
