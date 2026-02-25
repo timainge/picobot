@@ -45,6 +45,9 @@ app.add_typer(daemon_app)
 kb_app = typer.Typer(name="kb", help="Knowledge base management.")
 app.add_typer(kb_app)
 
+eval_app = typer.Typer(name="eval", help="Run evaluation suite.")
+app.add_typer(eval_app)
+
 console = Console()
 EXIT_COMMANDS = {"exit", "quit", "/exit", "/quit", ":q"}
 
@@ -1339,6 +1342,124 @@ def kb_sync(
     effective_remote = remote or config.knowledge.remote
     result = kb.sync(remote=effective_remote)
     console.print(result)
+
+
+@eval_app.command("list")
+def eval_list(
+    level: int = typer.Option(None, "--level", "-l", help="Filter by difficulty level"),
+):
+    """List available eval tasks."""
+    from rich.table import Table
+
+    from picobot.config.loader import load_config
+    from picobot.eval.runner import EvalRunner
+
+    config = load_config()
+    runner = EvalRunner(provider=None, config=config)
+    tasks = runner.load_tasks(level=level)
+
+    table = Table(title="Eval Tasks")
+    table.add_column("ID", style="cyan")
+    table.add_column("Level", justify="center")
+    table.add_column("Title")
+    table.add_column("Grader", style="green")
+    table.add_column("Tags")
+    table.add_column("Timeout")
+
+    for task in tasks:
+        table.add_row(
+            task.id,
+            str(task.level),
+            task.title,
+            task.grader.type,
+            ", ".join(task.tags),
+            f"{task.timeout_seconds}s",
+        )
+
+    console.print(table)
+    console.print(f"\n[dim]{len(tasks)} tasks[/dim]")
+
+
+@eval_app.command("run")
+def eval_run(
+    level: int = typer.Option(None, "--level", "-l", help="Filter by level"),
+    task: str = typer.Option(None, "--task", "-t", help="Run a single task by ID"),
+    runs: int = typer.Option(1, "--runs", "-k", help="Number of runs per task (k-runs)"),
+    output: str = typer.Option(None, "--output", "-o", help="Write results JSON to file"),
+    verbose: bool = typer.Option(False, "--verbose", "-v", help="Show per-task results"),
+):
+    """Run eval tasks and report results."""
+    from rich.table import Table
+
+    from picobot.config.loader import load_config
+    from picobot.eval.graders import configure_llm_judge
+    from picobot.eval.runner import EvalRunner
+
+    config = load_config()
+    provider = _make_provider(config)
+
+    configure_llm_judge(provider)
+
+    output_path = Path(output) if output else None
+    runner = EvalRunner(
+        provider=provider,
+        config=config,
+        output_path=output_path,
+    )
+
+    tasks = runner.load_tasks(level=level, task_id=task)
+    if not tasks:
+        console.print("[red]No tasks match the criteria[/red]")
+        raise typer.Exit(1)
+
+    console.print(f"[cyan]Running {len(tasks)} task(s), {runs} run(s) each...[/cyan]\n")
+
+    suite = asyncio.run(runner.run(level=level, task_id=task, runs=runs))
+
+    table = Table(title="Eval Results")
+    table.add_column("Task ID", style="cyan")
+    table.add_column("Pass", justify="center")
+    table.add_column("Score", justify="right")
+    table.add_column("Tokens", justify="right")
+    table.add_column("Cost", justify="right")
+    table.add_column("Time", justify="right")
+    table.add_column("Detail" if verbose else "", max_width=40)
+
+    for result in suite.results:
+        status = "[green]PASS[/green]" if result.passed else "[red]FAIL[/red]"
+        score = f"{result.score:.2f}" if result.score is not None else "-"
+        detail = result.grader_output[:40] if verbose and result.grader_output else ""
+        if result.error:
+            detail = f"[red]{result.error[:40]}[/red]"
+
+        table.add_row(
+            result.task_id,
+            status,
+            score,
+            f"{result.total_tokens:,}",
+            f"${result.cost_usd:.4f}",
+            f"{result.elapsed_seconds:.1f}s",
+            detail,
+        )
+
+    console.print(table)
+
+    summary = suite.summary
+    if summary:
+        console.print(f"\n[bold]Pass rate: {summary.get('pass_rate', 0):.1%}[/bold] ({summary.get('passed', 0)}/{summary.get('total_tasks', 0)})")
+        console.print(f"Total tokens: {summary.get('total_tokens', 0):,}")
+        console.print(f"Total cost: ${summary.get('total_cost_usd', 0):.4f}")
+        console.print(f"Mean time: {summary.get('mean_elapsed_seconds', 0):.1f}s")
+
+        per_level = summary.get("per_level", {})
+        if per_level:
+            console.print("\n[bold]Per-level breakdown:[/bold]")
+            for lvl, stats in sorted(per_level.items()):
+                bar = "█" * int(stats["pass_rate"] * 10) + "░" * (10 - int(stats["pass_rate"] * 10))
+                console.print(f"  {lvl}: {bar} {stats['pass_rate']:.0%} ({stats['passed']}/{stats['total']})")
+
+    if output_path:
+        console.print(f"\n[dim]Results written to {output_path}[/dim]")
 
 
 if __name__ == "__main__":
