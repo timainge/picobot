@@ -11,13 +11,16 @@ from typing import Any, Callable
 from loguru import logger
 
 from picobot.agent.context import ContextBuilder
+from picobot.agent.knowledge import KnowledgeBase
 from picobot.agent.registry import SubagentRegistry
+from picobot.agent.tool_groups import ToolGroupRegistry
 from picobot.agent.tools.browser import PLAYWRIGHT_AVAILABLE
 from picobot.agent.tools.filesystem import EditFileTool, ListDirTool, ReadFileTool, WriteFileTool
 from picobot.agent.tools.knowledge import KBTool
 from picobot.agent.tools.pathguard import PathGuard
 from picobot.agent.tools.registry import ToolRegistry
 from picobot.agent.tools.shell import ExecTool
+from picobot.agent.tools.tool_search import ToolSearchTool
 from picobot.agent.tools.web import WebFetchTool, WebSearchTool
 from picobot.providers.base import LLMProvider
 
@@ -111,6 +114,14 @@ class SubagentManager:
             tools.register(WebSearchTool(api_key=self.brave_api_key))
             tools.register(WebFetchTool())
             tools.register(KBTool(workspace=self.workspace))
+
+            # Tool search — sub-agents get their own registry (loaded tools stay local)
+            kb = KnowledgeBase(workspace=self.workspace)
+            tg_registry = ToolGroupRegistry(kb)
+            tools.register(ToolSearchTool(
+                tool_group_registry=tg_registry,
+                tool_registry=tools,  # sub-agent's own registry, not parent's
+            ))
 
             if PLAYWRIGHT_AVAILABLE:
                 from picobot.agent.tools.browser import BrowserManager, BrowserTool
