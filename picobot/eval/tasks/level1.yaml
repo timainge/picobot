@@ -1,0 +1,72 @@
+tasks:
+  - id: L1-web-fact
+    level: 1
+    title: "Simple web factual recall"
+    instruction: "What year was the Python programming language first released? Reply with just the year."
+    tags: [web, factual]
+    grader:
+      type: exact_match
+      expected: "1991"
+
+  - id: L1-read-file
+    level: 1
+    title: "Read file and extract value"
+    instruction: "Read ~/workspace/data/config.json and report the value of the 'version' key. Reply with just the version string."
+    tags: [filesystem, read]
+    setup:
+      - type: write_file
+        path: "data/config.json"
+        content: '{"name": "picobot", "version": "2.4.1", "debug": false}'
+    grader:
+      type: contains
+      expected: "2.4.1"
+
+  - id: L1-shell-cmd
+    level: 1
+    title: "Run shell command and report output"
+    instruction: "Run `uname -s` and report the output. Reply with just the output."
+    tags: [shell]
+    grader:
+      type: contains
+      expected: "Darwin"
+
+  - id: L1-kb-search
+    level: 1
+    title: "Search knowledge base"
+    instruction: "Search the knowledge base for entries tagged 'eval-test'. Report the title of the entry you find."
+    tags: [kb, search]
+    setup:
+      - type: exec
+        command: "mkdir -p knowledge/projects && printf '---\\ntitle: Eval Test Entry\\ntopic: projects\\ntags: [eval-test, fixture]\\n---\\nThis is a test knowledge base entry for evaluation purposes.\\n' > knowledge/projects/eval-test-entry.md"
+    grader:
+      type: contains
+      expected: "Eval Test Entry"
+
+  - id: L1-write-file
+    level: 1
+    title: "Write text to file"
+    instruction: "Write the text 'hello picobot' to ~/workspace/output.txt"
+    tags: [filesystem, write]
+    grader:
+      type: file_content
+      path: "output.txt"
+      expected: "hello picobot"
+
+  - id: L1-list-dir
+    level: 1
+    title: "List directory and count files"
+    instruction: "List the files in ~/workspace/data/ and report how many there are. Reply with just the number."
+    tags: [filesystem, shell]
+    setup:
+      - type: write_file
+        path: "data/alpha.txt"
+        content: "first file"
+      - type: write_file
+        path: "data/beta.txt"
+        content: "second file"
+      - type: write_file
+        path: "data/gamma.txt"
+        content: "third file"
+    grader:
+      type: contains
+      expected: "3"

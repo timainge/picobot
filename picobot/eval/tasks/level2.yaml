@@ -1,0 +1,61 @@
+tasks:
+  - id: L2-multi-web
+    level: 2
+    title: "Multi-fact web search"
+    instruction: "Search the web for the release years of Python, JavaScript, and Ruby. Report all three in the format 'Language: Year', one per line."
+    tags: [web, multi-step]
+    timeout_seconds: 180
+    grader:
+      type: composite
+      mode: all
+      graders:
+        - type: contains
+          expected: "1991"
+        - type: contains
+          expected: "1995"
+
+  - id: L2-multi-file
+    level: 2
+    title: "Multi-file line count"
+    instruction: "Read all .txt files in ~/workspace/data/, count the total number of lines across all files, and report just the number."
+    tags: [filesystem, multi-step]
+    setup:
+      - type: write_file
+        path: "data/one.txt"
+        content: "line1\nline2\nline3"
+      - type: write_file
+        path: "data/two.txt"
+        content: "lineA\nlineB"
+      - type: write_file
+        path: "data/three.txt"
+        content: "lineX\nlineY\nlineZ\nlineW"
+    grader:
+      type: exact_match
+      expected: "9"
+
+  - id: L2-shell-pipeline
+    level: 2
+    title: "Create and sort file"
+    instruction: "Create a file ~/workspace/numbers.txt containing the numbers 1 through 10 (one per line), then sort it in reverse numeric order and save to ~/workspace/sorted.txt."
+    tags: [shell, filesystem, multi-step]
+    grader:
+      type: file_content
+      path: "sorted.txt"
+      pattern: "10\\n9\\n8\\n7\\n6\\n5\\n4\\n3\\n2\\n1"
+
+  - id: L2-kb-crud
+    level: 2
+    title: "KB create and verify"
+    instruction: "Store a knowledge base entry titled 'Eval CRUD Test' under topic 'projects' with tags ['eval', 'test']. Then search for it and confirm it exists by reporting its title."
+    tags: [kb, multi-step]
+    timeout_seconds: 180
+    grader:
+      type: composite
+      mode: all
+      graders:
+        - type: kb_entry_exists
+          title: "Eval CRUD Test"
+          topic: "projects"
+          tags: [eval, test]
+        - type: contains
+          expected: "Eval CRUD Test"
