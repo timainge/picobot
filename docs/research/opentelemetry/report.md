@@ -526,7 +526,52 @@ This gives picobot standardized traces with proper span trees while keeping the 
 
 ---
 
-## 8. Implementation Roadmap for Picobot
+## 8. Framework-Adoption Recommendations (from cross-cutting research)
+
+The [framework-adoption report](../framework-adoption/report.md) evaluated PydanticAI and alternatives, concluding with **Strategy E: Layered Adoption**. The OTel-specific recommendations reinforce and extend this report's findings:
+
+### Confirmed: Native OTel Implementation (Strategy E, Phase 2)
+
+The framework-adoption research confirms that PydanticAI's OTel integration — while production-grade and single-line (`Agent.instrument_all()`) — is tightly coupled to the Agent framework. Picobot should **implement OTel natively** (~200-300 LOC + ~50 LOC SQLite exporter) following the same **GenAI Semantic Conventions v1.37.0** that PydanticAI uses. This ensures ecosystem compatibility (traces work with Jaeger, SigNoz, Grafana Tempo, Langfuse, and any OTel-compatible backend) without the framework dependency.
+
+Key attribute names to mirror from PydanticAI for ecosystem compatibility:
+- `gen_ai.operation.name`, `gen_ai.request.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`
+- `gen_ai.tool.name`, `gen_ai.tool.call.id`
+- `gen_ai.agent.name`, `gen_ai.conversation.id`
+
+This aligns exactly with the span attribute tables in Section 3 of this report — no design changes needed, just confirmation that these are the right conventions.
+
+### FastMCP for MCP-OTel Correlation
+
+When MCP client support arrives (Phase 8), MCP tool calls should produce OTel spans just like native tool calls. The framework-adoption report recommends **FastMCP** (independent package, `pip install fastmcp`, no PydanticAI dependency) as the MCP client library. The OTel instrumentation should wrap MCP tool proxy calls with the same `execute_tool` span structure used for native tools, with an additional `picobot.tool.source: "mcp"` attribute to distinguish provenance.
+
+### Sub-Agent Tracing: Consistent with Top-Level
+
+The framework-adoption report's Phase 4 (PydanticAI Agent for sub-agents) is **not being adopted** — picobot requires consistent mechanisms for knowledge, tools, and state management across top-level and sub-agents. This means sub-agent OTel tracing uses the same native instrumentation as the parent agent (as designed in Section 6 of this report), not a PydanticAI-delegated tracing model. The span link approach for async sub-agents remains the correct design.
+
+### AG2 as Reference Implementation
+
+The framework-adoption report's alternative frameworks comparison confirms AG2 (AutoGen successor) as the closest architectural reference for picobot's multi-agent OTel tracing. AG2's span type classification (`conversation`, `agent`, `llm`, `tool`, `code_execution`) maps well to picobot's proposed hierarchy. Worth studying AG2's `instrument_agent()` and `instrument_pattern()` functions when implementing Phase 2.
+
+### Implementation Options
+
+The framework-adoption research surfaces three viable implementation paths for OTel:
+
+| Option | Description | Effort | Dependency |
+|--------|-------------|--------|------------|
+| **A: Native (recommended)** | Implement OTel directly using `opentelemetry-api` + `opentelemetry-sdk`, following GenAI Semantic Conventions v1.37.0 | ~250-350 LOC | OTel packages only (optional) |
+| **B: PydanticAI InstrumentedModel** | Use PydanticAI's `InstrumentedModel` wrapper for LLM call tracing only | ~50 LOC | PydanticAI (couples to framework) |
+| **C: OpenLLMetry auto-instrumentation** | Use Traceloop's `openllmetry` for automatic Anthropic SDK instrumentation | ~10 LOC setup | openllmetry package |
+
+**Option A is recommended.** Option B couples picobot to PydanticAI for marginal LOC savings. Option C provides LLM call tracing for free but cannot instrument picobot's agent loop, tool execution, sub-agents, or custom events (budget compression, stuck detection). Option A is the only path that instruments the full agent lifecycle with picobot-specific spans.
+
+Option C could complement Option A: use OpenLLMetry for automatic LLM SDK instrumentation as a safety net, while Option A instruments the agent-level concerns. This is a "belt and suspenders" approach that adds ~10 lines of setup for redundant LLM call coverage.
+
+---
+
+## 9. Implementation Roadmap for Picobot
+
+> **Note**: This roadmap incorporates the framework-adoption recommendations above. The implementation is native OTel (Option A), using GenAI Semantic Conventions v1.37.0 for PydanticAI ecosystem compatibility without the framework dependency.
 
 ### Phase 1: Core Infrastructure
 
@@ -563,7 +608,7 @@ The existing `Tracer` class and JSONL output can coexist with OTel tracing durin
 
 ---
 
-## 9. Key Findings Summary
+## 10. Key Findings Summary
 
 | Finding | Detail |
 |---------|--------|
@@ -577,3 +622,5 @@ The existing `Tracer` class and JSONL output can coexist with OTel tracing durin
 | Sub-agent propagation | Same trace ID with span links (not parent-child) for async agents |
 | Biggest win | Span trees + sub-agent correlation (gaps in current system) |
 | Biggest risk | Over-engineering; mitigate by keeping OTel optional and minimal |
+| Framework-adoption alignment | Native OTel (Strategy E Phase 2) confirmed; same GenAI conventions as PydanticAI, no framework dependency |
+| Sub-agent consistency | Same native OTel instrumentation for top-level and sub-agents; PydanticAI sub-agent path rejected |

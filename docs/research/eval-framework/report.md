@@ -561,30 +561,9 @@ This gives a clear capability profile across difficulty levels, costs ~$5 per PR
 
 ## Implementation Recommendations for Picobot
 
-### Phase 1: Foundation (1-2 weeks)
+See [implementation-plan.md](implementation-plan.md) for the actionable plan.
 
-1. Create `picobot/eval/` module with task runner, task schema, and grader interface
-2. Define 10 Level 1-2 tasks with deterministic graders
-3. Build a CLI command: `picobot eval run [--level N] [--task ID]`
-4. Output results as JSON with all metrics (success, tokens, tool calls, time, cost)
-
-### Phase 2: LLM Judge (1 week)
-
-5. Implement LLM-as-judge grader with configurable rubrics
-6. Add 5 Level 3-4 tasks requiring judge evaluation
-7. Create calibration gold set (20 human-labeled outcomes)
-8. Validate judge agreement (Cohen's Kappa >0.7)
-
-### Phase 3: CI Integration (1 week)
-
-9. GitHub Action running core eval suite on PRs
-10. Baseline metrics file tracked in repo
-11. PR comment with results table and regression alerts
-12. Cost tracking and budget alerts
-
-### Phase 4: Advanced Tasks (ongoing)
-
-13. Add Level 5-6 tasks as sub-agent capabilities mature
-14. Implement error injection framework for recovery testing
-15. Build eval dashboard (extend existing TUI dashboard)
-16. Quarterly task refresh and saturation monitoring
+Key decisions diverging from the research above:
+- **Grading**: Deterministic graders remain primary for tasks with deterministic answers. LLM-as-judge only for open-ended tasks, with configurable model (Haiku default, escalate per-task).
+- **Repo**: In-repo at `picobot/eval/`, not a separate repository. Extract only if a second agent project materialises.
+- **Priority**: Task complexity and coverage first. CI integration deferred until task suite is validated locally over ≥2 weeks.

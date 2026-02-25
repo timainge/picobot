@@ -106,17 +106,18 @@ The filesystem, GitHub, database, search, and browser MCP servers are mature and
 ### Phase 1: MCP Client Mode
 
 **Priority**: High (Phase 8 of picobot roadmap)
-**Effort estimate**: 400-600 LOC
-**Dependency**: `mcp>=1.0.0` (optional)
+**Effort estimate**: 300-500 LOC (reduced from 400-600 by using FastMCP)
+**Dependency**: `fastmcp` (optional, independent package — no PydanticAI dependency)
 
 Implementation:
-1. Add `MCPClientManager` in `picobot/agent/tools/mcp_client.py`
-2. Configuration in `config.json` under `tools.mcpServers` (Claude Desktop-compatible format)
-3. Startup discovery: connect to configured servers, call `tools/list`, convert to picobot tool format
-4. Registration: merge discovered tools into the existing tool system with `mcp:` prefix
-5. Execution: route `mcp:*` tool calls to the appropriate MCP server
-6. Transports: stdio (launch local processes) and Streamable HTTP (remote servers with OAuth 2.1)
+1. Add `MCPClientManager` in `picobot/agent/tools/mcp_client.py` using FastMCP's `Client` class
+2. Configuration in `config.json` under `tools.mcpServers` (Claude Desktop-compatible JSON format, same as PydanticAI's `load_mcp_servers()`)
+3. Startup discovery: connect to configured servers via FastMCP, call `tools/list`, convert to picobot tool format
+4. Registration: merge discovered tools into the existing tool system with `mcp:` prefix using `ToolRegistry.prefixed()` (see [framework-adoption report](../framework-adoption/report.md) Strategy E Phase 3)
+5. Execution: route `mcp:*` tool calls to the appropriate MCP server via FastMCP client
+6. Transports: stdio (launch local processes) and Streamable HTTP (remote servers with OAuth 2.1) — both supported by FastMCP
 7. Security: tool description hashing, output size limits, per-server tool allowlisting
+8. Tool filtering: `ToolRegistry.filtered()` for conversation-aware MCP tool injection (addresses context bloat)
 
 Guard the entire MCP client module behind `MCP_AVAILABLE` sentinel (similar to `PLAYWRIGHT_AVAILABLE` for the browser tool).
 
@@ -177,11 +178,61 @@ Implementation:
 
 ---
 
+## Framework-Adoption Recommendations (from cross-cutting research)
+
+The [framework-adoption report](../framework-adoption/report.md) evaluated PydanticAI and alternatives. Several recommendations directly inform MCP implementation:
+
+### FastMCP as Client Library (Strategy E, Phase 1)
+
+The framework-adoption research confirms **FastMCP** (`pip install fastmcp`) as the recommended MCP client library. Key findings:
+
+- **Fully independent package** — no PydanticAI dependency required
+- **Now part of the official MCP SDK** — reducing concerns about third-party maintenance
+- **Claude Desktop-compatible config format** — `load_mcp_servers()` supports the same JSON format as Claude Desktop, Codex CLI, and PydanticAI, maximizing config portability
+- **Reduces implementation effort** — from 400-600 LOC (raw MCP protocol) to ~300-500 LOC (FastMCP handles protocol details, transport negotiation, and connection lifecycle)
+- **Four transport options** — `MCPServerStdio`, `MCPServerStreamableHTTP`, `MCPServerSSE`, `FastMCPToolset`
+
+This replaces the open question about "FastMCP vs raw MCP SDK" — FastMCP is the clear choice given it is now part of the official SDK.
+
+### Toolset Composition for MCP Tool Management
+
+PydanticAI's toolset composition patterns — while tightly coupled to its framework — provide the design vocabulary for managing MCP tools at scale. The framework-adoption report recommends **porting these patterns natively** to picobot's `ToolRegistry` (~150-200 LOC):
+
+- **`ToolRegistry.prefixed(prefix)`** — namespace MCP tools as `mcp:github:search_repositories` to prevent collisions with native tools. This is essential for the `mcp:` prefix scheme proposed in Phase 1 above.
+- **`ToolRegistry.filtered(predicate)`** — filter MCP tools per-iteration based on conversation context. Addresses the context bloat problem described in Key Finding 6.
+- **`ToolRegistry.with_approval(check)`** — gate destructive MCP tools behind user confirmation. Complements the security measures in the Security Implementation table above.
+
+These patterns replace the need for PydanticAI's `FilteredToolset` and `PrefixedToolset` while working natively with picobot's tool system.
+
+### Sub-Agent MCP Access: Consistent Architecture
+
+The framework-adoption report's suggestion to use PydanticAI Agent for sub-agents (Strategy E, Phase 4) is **not being adopted**. Picobot requires consistent mechanisms across top-level and sub-agents for knowledge, tools, and state management.
+
+For MCP specifically, this means:
+- Sub-agents **inherit the parent's MCP connections** (shared `MCPClientManager`) rather than establishing independent connections
+- Sub-agent MCP tool access is controlled through the same `ToolRegistry.filtered()` mechanism used for native tool depth-filtering
+- MCP tool OTel spans in sub-agents use the same native instrumentation as the parent (see [OTel report](../opentelemetry/report.md) Section 8)
+- The `mcp:` prefix namespace works identically at all agent depths
+
+This resolves Open Question 1 below: shared connections with filtered access, not independent connections per sub-agent.
+
+### Implementation Options
+
+| Option | Description | Dependency | Effort |
+|--------|-------------|------------|--------|
+| **A: FastMCP client (recommended)** | Use FastMCP package directly for MCP client support | `fastmcp` (independent) | ~300-500 LOC |
+| **B: Raw `mcp` SDK** | Use the lower-level `mcp` package directly | `mcp>=1.0.0` | ~400-600 LOC |
+| **C: PydanticAI FastMCPToolset** | Use PydanticAI's MCP integration | `pydantic-ai` (framework coupling) | ~30 LOC but couples to PydanticAI |
+
+**Option A is recommended.** Option B is viable but more effort for the same result. Option C provides the least code but couples picobot to PydanticAI's execution model, which contradicts the consistent-architecture requirement.
+
+---
+
 ## Open Questions
 
-1. **Sub-agent MCP access**: Should sub-agents inherit the parent agent's MCP connections, or should each sub-agent establish its own? Shared connections reduce overhead but increase the blast radius of a compromised server.
+1. **Sub-agent MCP access**: ~~Should sub-agents inherit the parent agent's MCP connections, or should each sub-agent establish its own?~~ **Resolved**: Sub-agents inherit shared connections with filtered access via `ToolRegistry.filtered()`. Consistency across agent levels takes priority. See Framework-Adoption Recommendations section above.
 
-2. **KB as MCP resources vs. tools**: Should knowledge base access be exposed as MCP resources (read-only, URI-addressable) or as tools (read/write)? Resources are more semantically correct for reads, but tools are needed for writes (kb store/update).
+2. **KB as MCP resources vs. tools**: Should knowledge base access be exposed as MCP resources (read-only, URI-addressable) or as tools (read/write)? Resources are more semantically correct for reads, but tools are needed for writes (kb store/update). (Unresolved.)
 
 3. **Tool filtering strategy**: Should picobot implement conversation-aware lazy tool loading (only inject relevant MCP tool definitions) or rely on simple per-server allowlists? The former reduces context bloat but adds complexity.
 

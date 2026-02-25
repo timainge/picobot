@@ -2,7 +2,7 @@
 
 **Research Date**: 2026-02-25
 **Lines of Enquiry**: 7/7 completed
-**Prior Research**: [chromadb-semantic-search](../chromadb-semantic-search/report.md)
+**Implementation Plan**: [implementation-plan.md](implementation-plan.md)
 
 ---
 
@@ -10,72 +10,74 @@
 
 Picobot can have high-quality semantic search with **zero database dependency** and **under 50 MB memory overhead**. The recommended architecture:
 
-1. **Nomic embeddings** (`nomic-embed-text-v1.5`) — MTEB 62.28, Apache 2.0, local+remote from a single API call, Matryoshka dimensions (use 256d for 61.04 MTEB at 1/3 the storage of 768d)
+1. **Nomic embeddings** (`nomic-embed-text-v1.5`) — MTEB 62.28, Apache 2.0, local+remote from a single API call, 768d (full quality — the memory savings of 256d Matryoshka are negligible at picobot's scale)
 2. **HyPE indexing** — generate 5-10 hypothetical questions per KB entry at write time, embed those (not the document). Up to +42pp context precision for intent-based agent queries
-3. **No database** — cache embeddings in a gitignored `.npz` file, load into numpy on init, brute-force cosine similarity. 1000 docs at 256d = 1 MB memory, <0.1ms query time
-4. **Three-retriever RRF fusion** — frontmatter tags (Phase 1) + SQLite FTS5 in-memory (Phase 2) + numpy vector search (Phase 3), combined via Reciprocal Rank Fusion (~15 lines of Python)
+3. **No database** — cache embeddings in a gitignored `.npz` file, load into numpy on init, brute-force cosine similarity. 1000 docs at 768d = 3 MB memory, <0.1ms query time
+4. **Three-retriever RRF fusion** — frontmatter tags + SQLite FTS5 in-memory + numpy vector search, combined via Reciprocal Rank Fusion (~15 lines of Python)
 5. **Don't store embeddings in frontmatter** — re-embedding 1000 docs takes 2-6 seconds on CPU; frontmatter storage adds 273% file size overhead and destroys git diffs for a 3-second optimization
 
-This approach adds **zero new dependencies** to picobot's required install (numpy is already present). Nomic local inference (`nomic[local]`) and faiss-cpu are optional extras for when the KB grows.
+Embeddings are always on — `nomic[local]` is a required dependency (~5 MB, plus ~140 MB GGUF model downloaded on first use). Graduate to faiss-cpu at 5K+ docs if needed.
 
 ---
 
 ## 1. Embedding Model: Nomic Wins
 
-### Comparison
-
-| | nomic-embed-text-v1.5 | all-MiniLM-L6-v2 | text-embedding-3-small |
-|---|---|---|---|
-| **MTEB (avg)** | 62.28 (768d) / 61.04 (256d) | ~56 (384d) | ~62.3 (1536d) |
-| **Parameters** | 137M | 22.7M | Unknown |
-| **Max tokens** | 8,192 | 256 | 8,191 |
-| **Dimensions** | 64-768 (Matryoshka) | 384 (fixed) | 256-3072 |
-| **Local inference** | Yes (GPT4All, GGUF) | Yes (sentence-transformers) | No |
-| **API** | Nomic Atlas (~$0.10/1M tokens) | No | OpenAI ($0.02/1M tokens) |
-| **License** | Apache 2.0 | Apache 2.0 | Proprietary |
-| **Model size (local)** | 140 MB (Q8_0 GGUF) | 80 MB (ONNX) | N/A |
-| **Local+remote unified** | Yes (inference_mode param) | No | No |
-
 ### Why Nomic
 
-- **6 MTEB points above MiniLM** at full dimensionality — that's a meaningful retrieval quality gap
-- **Matryoshka dimensions**: at 256d, still 5 points above MiniLM (61.04 vs ~56), at 1/3 the vector size. This means 1/3 the memory, 1/3 the storage, 3x faster brute-force
-- **8,192 token context** vs MiniLM's 256 — can embed entire KB documents without truncation
-- **Single API for local and remote**: `inference_mode='local'` uses GPT4All (no API key), `inference_mode='remote'` uses Nomic API (faster for batch), `inference_mode='dynamic'` auto-selects. Embeddings are compatible across modes
-- **Apache 2.0 with open training data** — fully open, no usage restrictions
+| | nomic-embed-text-v1.5 | all-MiniLM-L6-v2 |
+|---|---|---|
+| **MTEB (avg)** | 62.28 (768d) | ~56 (384d) |
+| **Max tokens** | 8,192 | 256 |
+| **Dimensions** | 64-768 (Matryoshka) | 384 (fixed) |
+| **Local inference** | Yes (GPT4All, GGUF) | Yes (sentence-transformers) |
+| **Remote API** | Yes (Nomic Atlas, ~$0.10/1M tokens) | No |
+| **License** | Apache 2.0 | Apache 2.0 |
+| **Model size** | 140 MB (Q8_0 GGUF) | 80 MB (ONNX) |
 
-### Recommended Configuration
+- **+6 MTEB points over MiniLM** at full dimensionality — meaningful retrieval quality gap
+- **8,192 token context** vs MiniLM's 256 — can embed entire KB documents without truncation
+- **Local and remote from a single API**: `inference_mode='local'` uses GPT4All (no API key), `inference_mode='remote'` uses Nomic Atlas (faster for batch), `inference_mode='dynamic'` auto-selects. Embeddings are compatible across modes
+- **Apache 2.0 with open training data** — fully open, no usage restrictions
+- Only viable model that works both offline and via API with the same vectors
+
+### Why 768 dimensions (not 256)
+
+At picobot's scale (100-1000 docs, up to ~6000 vectors with HyPE), the cost of 768d over 256d is negligible:
+
+| | 256d | 768d |
+|---|---|---|
+| MTEB | 61.04 | 62.28 |
+| Storage (6K vecs) | 6 MB | 18 MB |
+| Query time (6K vecs) | <0.1ms | <0.1ms |
+| Re-embed 1K docs | ~2s | ~4s |
+
+768d buys +1.24 MTEB points for 12 MB of RAM. No reason to sacrifice quality at this scale.
+
+### Recommended configuration
 
 ```python
 # Local mode (default, no API key needed)
 from nomic import embed
-output = embed.text(texts, model='nomic-embed-text-v1.5', inference_mode='local', dimensionality=256)
+output = embed.text(texts, model='nomic-embed-text-v1.5', inference_mode='local', dimensionality=768)
 
 # Remote mode (faster for batch re-embedding)
-output = embed.text(texts, model='nomic-embed-text-v1.5', inference_mode='remote', dimensionality=256)
+output = embed.text(texts, model='nomic-embed-text-v1.5', inference_mode='remote', dimensionality=768)
 ```
-
-Use **256 dimensions** — best quality/size tradeoff for picobot's scale. 1000 docs * 256 dims * 4 bytes = **1 MB** total embedding storage.
 
 ---
 
 ## 2. Don't Store Embeddings in Frontmatter
 
-This was the user's most creative question, and the answer is clear: **don't do it**.
-
 ### The Math
 
 | Metric | Value |
 |--------|-------|
-| 256-dim float32 vector, base64 | ~1,365 bytes |
 | 768-dim float32 vector, base64 | ~4,096 bytes |
 | Typical KB file size | ~1,500 bytes |
-| Size increase per file (256d) | +91% |
-| Size increase per file (768d) | +273% |
-| Re-embedding 1000 docs on CPU (MiniLM) | ~1 second |
-| Re-embedding 1000 docs on CPU (Nomic) | ~2-4 seconds |
+| Size increase per file | +273% |
+| Re-embedding 1000 docs on CPU (Nomic 768d) | ~2-4 seconds |
 | Model load time | ~1-3 seconds |
-| **Total cold start** | **2-6 seconds** |
+| **Total cold start** | **3-7 seconds** |
 
 ### Why Not
 
@@ -91,7 +93,7 @@ Cache embeddings in a **gitignored sidecar file**:
 ```python
 # Save: ~/.picobot/data/embeddings.npz (gitignored)
 np.savez_compressed('embeddings.npz',
-    vectors=embeddings,        # (N, 256) float32
+    vectors=embeddings,        # (N, 768) float32
     doc_ids=doc_ids,           # string array
     content_hashes=hashes)     # for invalidation
 
@@ -134,14 +136,24 @@ Document:
 Questions (one per line):"""
 
 questions = llm.generate(QUESTION_PROMPT.format(title=title, body=body))
-question_embeddings = embed.text(questions.split('\n'), model='nomic-embed-text-v1.5', dimensionality=256)
+question_embeddings = embed.text(questions.split('\n'), model='nomic-embed-text-v1.5', dimensionality=768)
 ```
 
 Store the generated questions in the sidecar embeddings file alongside the vectors. Each question maps back to its source document.
 
-### User's "As an Agent I Need To" Idea
+### LLM models for question generation
 
-The user's intuition was exactly right — but HyPE is the formalized, benchmarked version. Instead of manually writing use-case descriptions, let the LLM generate them. The questions naturally capture agent intent patterns.
+HyPE question generation is a structured extraction task — it doesn't need frontier-level reasoning. Use the cheapest model that produces well-formed questions.
+
+| Provider | Model | Input cost | ~Cost per doc | ~Cost for 1K docs | Quality |
+|----------|-------|-----------|---------------|-------------------|---------|
+| Anthropic | claude-haiku-4-5 | $0.80/1M tokens | ~$0.0004 | ~$0.40 | Good — concise, well-formed |
+| OpenAI | gpt-4o-mini | $0.15/1M tokens | ~$0.00008 | ~$0.08 | Good — cheapest viable option |
+| OpenAI | gpt-4o | $2.50/1M tokens | ~$0.001 | ~$1.25 | Overkill for this task |
+| Anthropic | claude-sonnet-4-5 | $3.00/1M tokens | ~$0.002 | ~$1.50 | Overkill for this task |
+| Local | llama-3.2-3b (Ollama) | Free | Free | Free | Adequate if Ollama available |
+
+**Default**: Use whatever LLM provider is already configured in picobot's `config.json`. The question generation prompt is simple enough that any model above ~3B parameters produces usable output. Cost estimates assume ~500 input tokens per doc and ~200 output tokens for 5-10 questions.
 
 ### Don't Chunk
 
@@ -162,45 +174,44 @@ Init (2-6 seconds, once):
      - Python dict for frontmatter
 
 Query (<25ms):
-  Phase 1: frontmatter tag/title matching (existing)
-  Phase 2: SQLite FTS5 BM25 (new, in-memory)
-  Phase 3: numpy cosine similarity (new, in-memory)
-  Fuse: RRF across all three phases
+  Frontmatter: tag/title matching
+  FTS5: BM25 keyword search (in-memory)
+  Vector: numpy cosine similarity (in-memory)
+  Fuse: RRF across all three retrievers
 ```
 
-### Why Not FAISS or Any Library
+### Why numpy, not FAISS
 
-At 1000 docs with 256-dim vectors:
+At 1000 docs with 768-dim vectors:
 
-| Approach | Query time | Memory | Dependencies | LOC |
-|----------|-----------|--------|-------------|-----|
-| **numpy dot product** | ~0.05 ms | 1 MB | **None (already have numpy)** | ~20 |
-| faiss IndexFlatIP | ~0.1 ms | 1 MB + 3.5 MB package | faiss-cpu | ~30 |
-| usearch | ~0.05 ms | 1 MB + 400 KB package | usearch | ~25 |
-| sqlite-vec | ~5-15 ms | ~1 MB | sqlite-vec | ~40 |
+| Approach | Query time | Memory | Additional deps | LOC |
+|----------|-----------|--------|----------------|-----|
+| **numpy dot product** | ~0.05 ms | 3 MB | **None** (numpy already required) | ~20 |
+| faiss IndexFlatIP | ~0.1 ms | 3 MB + 15-27 MB package | faiss-cpu (compiled C++) | ~30 |
+| usearch | ~0.05 ms | 3 MB + 400 KB package | usearch | ~25 |
 
-**Numpy wins** — zero new dependencies, 3 lines of search code, fast enough at this scale:
+FAISS is not a replacement for numpy — it's an additional dependency *on top of* numpy. `faiss-cpu` is a 15-27 MB compiled C++ package. At 1000 docs, `IndexFlatIP` is actually *slower* than raw numpy due to dispatch overhead. FAISS only wins when you use approximate indexes (IVF, HNSW) at 5K+ docs.
 
 ```python
-# Search (the entire vector search implementation)
-query_vec = embed.text([query], model='nomic-embed-text-v1.5', dimensionality=256)[0]
-query_vec = query_vec / np.linalg.norm(query_vec)  # normalize
+# The entire vector search implementation (numpy)
+query_vec = embed.text([query], model='nomic-embed-text-v1.5', dimensionality=768)[0]
+query_vec = query_vec / np.linalg.norm(query_vec)
 scores = embeddings @ query_vec  # cosine similarity (embeddings pre-normalized)
 top_k = np.argsort(scores)[-10:][::-1]
 ```
 
-Graduate to faiss-cpu if KB exceeds 5,000 docs. Graduate to HNSW (usearch or faiss IVF) if KB exceeds 50,000 docs. Picobot's 100-1000 doc range is firmly in numpy territory.
+Graduate to faiss-cpu `IndexFlatIP` if KB exceeds 5,000 docs (~10 LOC swap). Graduate to HNSW (faiss IVF or usearch) at 50,000+ docs. Picobot's 100-1000 doc range is firmly in numpy territory.
 
-### Memory Budget
+### Memory budget
 
 | Component | Memory |
 |-----------|--------|
 | Nomic model (local, loaded) | ~140 MB (loaded on demand, unloaded after batch embed) |
-| 1000 doc embeddings (256d) | 1 MB |
-| 5000 HyPE question embeddings (256d) | 5 MB |
+| 1000 doc embeddings (768d) | 3 MB |
+| 5000 HyPE question embeddings (768d) | 15 MB |
 | SQLite FTS5 in-memory | ~2-5 MB |
 | Frontmatter index (Python dicts) | ~1 MB |
-| **Total (search-time, model unloaded)** | **~10 MB** |
+| **Total (search-time, model unloaded)** | **~26 MB** |
 
 ---
 
@@ -208,18 +219,18 @@ Graduate to faiss-cpu if KB exceeds 5,000 docs. Graduate to HNSW (usearch or fai
 
 ### Three Retrievers
 
-**Retriever 1: Frontmatter** (existing Phase 1)
+**Frontmatter retriever** (existing)
 - Exact match on tags, word overlap on title
 - Returns ranked list of doc IDs
 - Catches: exact tag matches, title keywords
 
-**Retriever 2: SQLite FTS5** (new, replaces Phase 2 substring search)
+**SQLite FTS5 retriever** (replaces current substring search)
 - BM25 ranking with Porter stemming
 - Built on in-memory `:memory:` SQLite database, rebuilt on init (~50-100ms for 1000 docs)
 - Zero new dependencies (Python stdlib `sqlite3`)
 - Catches: keyword matches, partial phrases, stemmed variants
 
-**Retriever 3: Numpy vector search** (new Phase 3)
+**Numpy vector retriever** (new)
 - Cosine similarity on HyPE question embeddings + full-doc embeddings
 - Catches: semantic matches, intent alignment, synonym bridging
 
@@ -236,9 +247,9 @@ def rrf_fuse(ranked_lists: list[list[str]], k: int = 60) -> list[str]:
 
 # Usage
 results = rrf_fuse([
-    frontmatter_results,  # Phase 1
-    fts_results,          # Phase 2
-    vector_results,       # Phase 3
+    frontmatter_results,
+    fts_results,
+    vector_results,
 ])
 ```
 
@@ -246,20 +257,13 @@ RRF requires no score normalization, handles different score scales naturally, a
 
 ---
 
-## 6. ChromaDB: Correcting the Prior Research
+## 6. ChromaDB: Upgrade Path, Not Baseline
 
-The prior research was wrong about ChromaDB's weight. Key corrections:
-
-| Claim | Prior Research | Actual |
-|-------|---------------|--------|
-| Requires PyTorch | Yes (2.2 GB) | **No** — default uses ONNX (~17 MB) |
-| Total install size | 2.2 GB | **~150-180 MB** (with ONNX model cache) |
-| Requires server | Implied | **No** — `PersistentClient` is fully embedded |
-| Cross-collection search | Not assessed | **Not supported** — use single collection with metadata |
+ChromaDB's default embedding function uses ONNX (~17 MB), not PyTorch. Total install is ~150-180 MB with the ONNX model cache. `PersistentClient` is fully embedded (no server). Cross-collection search is not supported — use a single collection with metadata filtering instead.
 
 ### Should Picobot Use ChromaDB?
 
-**Not for MVP.** The numpy+FTS5 approach is simpler, lighter (~10 MB vs ~180 MB), and adequate at picobot's scale. ChromaDB adds value when:
+**Not for the initial implementation.** The numpy+FTS5 approach is simpler, lighter (~10 MB vs ~180 MB), and adequate at picobot's scale. ChromaDB adds value when:
 
 - KB exceeds 5,000 docs (HNSW beats brute-force)
 - You want persistent indexes that survive process restart without re-embedding
@@ -357,58 +361,13 @@ def recency_weight(updated_timestamp: float, half_life_days: float = 30) -> floa
 
 ---
 
-## 8. Recommended Implementation Plan
-
-### Phase 8 Addition (~300-400 LOC total)
-
-**Step 1: Embedding infrastructure** (~100 LOC)
-- `picobot/agent/knowledge_embeddings.py`
-- Nomic embed wrapper with local/remote mode
-- Sidecar `.npz` cache with content-hash invalidation
-- HyPE question generation at `kb store` time
-
-**Step 2: Search upgrade** (~150 LOC)
-- Replace Phase 2 substring search with SQLite FTS5 `:memory:`
-- Add Phase 3 numpy vector search over HyPE + full-doc embeddings
-- RRF fusion across all three phases
-- Type boosting and recency decay
-
-**Step 3: Optional deps** (~50 LOC)
-- Guard behind `EMBEDDINGS_AVAILABLE` sentinel
-- `pip install picobot[embeddings]` adds `nomic[local]`
-- Graceful fallback: if nomic not installed, search works exactly as today (Phase 1 + Phase 2 only)
-
-### Dependency Budget
-
-| Package | Size | Required? |
-|---------|------|-----------|
-| numpy | Already installed | Yes |
-| sqlite3 | Python stdlib | Yes |
-| nomic | ~5 MB | Optional (`picobot[embeddings]`) |
-| nomic[local] (GPT4All) | ~50 MB | Optional (for offline) |
-| Nomic GGUF model | ~140 MB | Downloaded on first use |
-| **Total new** | **~5 MB required, ~195 MB with local model** | |
-
-### Scale Milestones
-
-| KB Size | Approach | Change Needed |
-|---------|----------|--------------|
-| 100-1000 | numpy brute-force + FTS5 in-memory | Baseline (this plan) |
-| 1000-5000 | faiss-cpu IndexFlatIP | Swap numpy for faiss (~10 LOC) |
-| 5000+ | ChromaDB PersistentClient or faiss IVF | Significant refactor |
-| 10000+ | ChromaDB with HNSW + persistent FTS | Full DB mode |
-
----
-
 ## Open Questions
 
-1. **HyPE generation cost**: Generating 5-10 questions per doc requires an LLM call at index time. At $0.003/1K tokens (Haiku) and ~500 tokens per doc, 1000 docs = ~$1.50. Acceptable? Could use a local model for cost-free generation.
+1. **Nomic API pricing**: Sources mention Nomic may have moved to seat-based pricing in 2025. Verify current pricing before relying on remote inference for batch re-embedding.
 
-2. **Nomic API pricing shift**: Sources mention Nomic may have moved to seat-based pricing in 2025. Verify current pricing before relying on remote inference for batch re-embedding.
+2. **Model load lifecycle**: Local Nomic loads in ~1-3 seconds. For the daemon: load once at start, keep in memory. For CLI one-shot: load on demand.
 
-3. **Cross-KB search for federated KB**: When Phase 10 federated KB arrives, each remote KB would need its own embeddings cache. The numpy approach scales cleanly (concatenate arrays from multiple remotes), but HyPE questions would need to be generated per-remote.
-
-4. **Query embedding model load time**: If using local Nomic for query-time embedding, the model loads ~1-3 seconds. Should this be loaded once at process start and kept in memory, or loaded on demand? If picobot's daemon is long-running, keep it loaded. If CLI one-shot, load on demand.
+3. **Cross-KB search for federated KB**: When federated KB arrives, each remote KB would need its own embeddings cache. The numpy approach scales cleanly (concatenate arrays from multiple remotes), but HyPE questions would need to be generated per-remote.
 
 ---
 

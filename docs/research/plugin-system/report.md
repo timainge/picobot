@@ -502,6 +502,59 @@ This phased approach means picobot gets plugin-like extensibility immediately (P
 
 ---
 
+## 9. Framework-Adoption Recommendations (from cross-cutting research)
+
+The [framework-adoption report](../framework-adoption/report.md) evaluated PydanticAI and alternatives, concluding with **Strategy E: Layered Adoption**. Several recommendations directly inform the plugin system design:
+
+### FastMCP as MCP Client Library (Strategy E, Phase 1)
+
+The framework-adoption research confirms **FastMCP** (`pip install fastmcp`) as the recommended MCP client library. It is a fully independent package with no PydanticAI dependency, now part of the official MCP SDK. This aligns with this report's MCP client recommendation in Section 6 and reduces the MCP client implementation from 400-600 LOC (raw protocol) to ~300-500 LOC.
+
+FastMCP supports the **Claude Desktop-compatible JSON config format** (`load_mcp_servers()`), which means picobot's `config.json` MCP server definitions can use the same format as Claude Desktop, Codex CLI, and PydanticAI — maximizing config portability across tools.
+
+### Port Toolset Composition Patterns (Strategy E, Phase 3)
+
+PydanticAI's toolset system is its most distinctive feature and directly addresses the context bloat problem identified in Section 5 of this report. However, these toolsets are tightly coupled to PydanticAI's `RunContext` and cannot be used independently. The framework-adoption report recommends **porting the design patterns** to picobot's `ToolRegistry` natively (~150-200 LOC):
+
+| PydanticAI Pattern | Picobot Implementation | Plugin System Relevance |
+|-------------------|----------------------|------------------------|
+| `FilteredToolset` | `ToolRegistry.filtered(predicate)` | Essential for plugin tool context management — filter out irrelevant plugin tools per-iteration |
+| `PrefixedToolset` | `ToolRegistry.prefixed(prefix)` | Critical for MCP tools — namespace `mcp:github:*` to prevent collisions with native tools |
+| `ApprovalRequiredToolset` | `ToolRegistry.with_approval(check)` | Gate destructive MCP and plugin tools behind user confirmation |
+| `PreparedToolset` | Per-iteration tool definition modification | Dynamic tool descriptions based on conversation context |
+| `WrapperToolset` | Execution wrapping (logging, metrics) | OTel instrumentation of plugin/MCP tool calls |
+
+These patterns are a prerequisite for scaling the plugin system beyond ~10-15 tools. Without filtered/prefixed toolsets, MCP servers with many tools (e.g. GitHub MCP exposes 20+ tools) will bloat the context window as described in Section 5.
+
+This approach delivers PydanticAI-quality tool composition at ~150-200 LOC without the framework dependency, and integrates naturally with the entry point plugin system and MCP client proposed in this report.
+
+### Sub-Agent Tool Consistency (PydanticAI Sub-Agent Path Rejected)
+
+The framework-adoption report's Phase 4 suggested evaluating PydanticAI Agent for sub-agents only, arguing that sub-agents have simpler loop requirements. **This option is not being pursued.** Picobot requires consistent mechanisms across top-level and sub-agents for:
+
+- **Knowledge**: Both levels use the same KB tool with the same progressive retrieval
+- **Tools**: Both levels use the same ToolRegistry with depth-based filtering (existing `get_tools_for_depth`)
+- **State management**: Both levels use the same session management and budget tracking
+- **Tracing**: Both levels produce the same OTel span structure (see [OTel report](../opentelemetry/report.md) Section 6)
+
+Using PydanticAI for sub-agents would create a split-brain architecture where sub-agents have different tool registration, different execution semantics, different error handling, and no access to picobot's budget compression or stuck detection. The per-sub-agent tool filtering described in Section 5 (Strategy 3) works precisely because sub-agents and top-level agents share the same `ToolRegistry` interface.
+
+The native toolset composition patterns (Filtered, Prefixed, Approval) replace the value PydanticAI sub-agents would have provided, while maintaining the consistency that picobot's architecture requires.
+
+### Implementation Options for Plugin Tool Management
+
+The framework-adoption research surfaces three viable approaches to managing plugin tools at scale:
+
+| Option | Description | When to Use |
+|--------|-------------|-------------|
+| **A: Lazy registration + filtering (recommended MVP)** | Entry point discovery + `ToolRegistry.filtered()` to include only relevant plugin tools per context | Phase 8 (now), <20 total tools |
+| **B: Tool Search meta-tool** | Claude Code-style deferred loading — replace 50+ tool defs with a single search tool | Phase B, when MCP servers push past 20+ tools |
+| **C: Logit-level masking** | Manus-style approach — keep all tools in context but mask unavailable ones at generation time | Not recommended for picobot (requires custom inference infrastructure) |
+
+Option A is the immediate path. Option B is the scaling path. Option C is noted for completeness but requires inference-level control picobot doesn't have.
+
+---
+
 ## Design Recommendation
 
 ### The Picobot Plugin Architecture
@@ -531,13 +584,15 @@ This phased approach means picobot gets plugin-like extensibility immediately (P
 
 1. **Add `importlib.metadata.entry_points()` discovery** to `_register_default_tools()` in `loop.py`. ~20 lines of code.
 
-2. **Add MCP client support** (already planned). Translate MCP tool definitions into picobot `Tool` instances.
+2. **Add MCP client support via FastMCP** (independent package, `pip install fastmcp`). Use Claude Desktop-compatible JSON config format for MCP server definitions. Translate MCP tool definitions into picobot `Tool` instances with `mcp:` prefix. See [framework-adoption report](../framework-adoption/report.md) Strategy E Phase 1.
 
-3. **Extract firecrawl** to `picobot-firecrawl` pip package with entry point. Remove conditional import from `loop.py`.
+3. **Port toolset composition patterns** to `ToolRegistry`: `filtered(predicate)`, `prefixed(prefix)`, `with_approval(check)`. ~150-200 LOC. These are essential for MCP tool namespace management and plugin tool context filtering. See [framework-adoption report](../framework-adoption/report.md) Strategy E Phase 3.
 
-4. **Extract axe/a11y tools** (if they exist in skills/) to `picobot-a11y` pip package.
+4. **Extract firecrawl** to `picobot-firecrawl` pip package with entry point. Remove conditional import from `loop.py`.
 
-5. **Add `plugins` section to config schema**:
+5. **Extract axe/a11y tools** (if they exist in skills/) to `picobot-a11y` pip package.
+
+6. **Add `plugins` section to config schema**:
    ```python
    class PluginsConfig(BaseModel):
        disabled: list[str] = Field(default_factory=list)  # entry point names to skip
@@ -599,3 +654,4 @@ Full Claude Code plugin compatibility is not a goal: picobot is a Python framewo
 | Local dir plugins | Low (~100 LOC) | Project-local | Same as entry points | Phase B |
 | Full plugin system (hooks, marketplace) | High (~2K LOC) | Custom | Managed | Phase C (if ever) |
 | Claude Code replication | Very High | Claude Code | Full | Not recommended |
+| Toolset composition (ported from PydanticAI patterns) | Low (~150 LOC) | PydanticAI-inspired | Filtered/Prefixed reduces bloat | Phase 8 (with plugin system) |

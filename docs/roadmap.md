@@ -45,7 +45,7 @@ Features that build on Phase 8 infrastructure. Each is independent and can be do
 
 Features with higher complexity or dependency cost. Build only when there's demonstrated need.
 
-- **Semantic search** (optional) — Third search phase for KB, runs only when Phases 1+2 return < 3 results. Start with sqlite-vec (< 1 MB, brute-force fast at picobot's scale of 100-1000 docs) over ChromaDB (2.2 GB with PyTorch). Embedding: `all-MiniLM-L6-v2` default, embed title+tags+body on store, content-hash for incremental re-embed on sync. Optional dependency (`picobot[vectors]`). Upgrade path to hybrid search with RRF scoring. See [research/chromadb-semantic-search](research/chromadb-semantic-search/report.md).
+- **Semantic search** — Three-retriever hybrid search: frontmatter tags (existing) + SQLite FTS5 BM25 in-memory + numpy vector search, fused via Reciprocal Rank Fusion. Nomic embeddings (`nomic-embed-text-v1.5`, 768d, local+remote unified). HyPE (Hypothetical Question Embedding) at index time for intent-based agent queries (+42pp context precision). Embeddings cached in gitignored `.npz` sidecar. `nomic[local]` is a required dependency. Graduate to faiss-cpu at 5K docs, ChromaDB at 10K+. See [research/kb-retrieval](research/kb-retrieval/report.md).
 
 - **Federated KB** — Separate repos with virtual overlay (not git submodules). Priority resolution at application layer: local > project > org > community. Each remote is independent git repo cloned to cache dir with per-remote sync policy. Encryption: `age` with topic-level recipient lists, agebox-style explicit encrypt/decrypt on sync. Unified search spanning all remotes. See [research/federated-kb](research/federated-kb/report.md).
 
@@ -65,9 +65,9 @@ Evaluated PydanticAI (v1.62.0), LangGraph, smolagents, OpenAI Agents SDK, CrewAI
 
 MCP for external/third-party tools. Python entry points for picobot-native tool packages. No custom manifest (pyproject.toml is the manifest), no marketplace (PyPI is the registry), no plugin CLI (`uv pip install` suffices), no hook system (until demonstrated need). Phase B: local directory plugins + Tool Search for context management when > 20 tools. Phase C: hooks + settings overlay if community materializes. See [research/plugin-system](research/plugin-system/report.md).
 
-### Semantic search: sqlite-vec over ChromaDB
+### Semantic search: numpy brute-force, not ChromaDB
 
-ChromaDB + PyTorch = 2.2 GB dependency for a feature that's a fallback on well-structured agent-authored markdown. sqlite-vec is < 1 MB, brute-force search is 5-15 ms at 1K docs, and it uses standard SQL. Upgrade to ChromaDB if/when KB exceeds 10K entries or query patterns demand ANN indexes. See [research/chromadb-semantic-search](research/chromadb-semantic-search/report.md).
+numpy brute-force + SQLite FTS5 in-memory is simpler and adequate at picobot's 100-1000 doc scale: <0.1ms vector query, ~26 MB memory, ~15 LOC for RRF fusion. Nomic at 768d (MTEB 62.28) as required dependency — the only viable model with unified local+remote API. ChromaDB is lighter than initially researched (~150 MB with ONNX, not 2.2 GB with PyTorch) but still unnecessary at this scale. Always-on embeddings — no optional/fallback pattern. Graduate to faiss-cpu at 5K docs, ChromaDB at 10K+. See [research/kb-retrieval](research/kb-retrieval/report.md).
 
 ### RPA: Build on existing stack, not external libraries
 
