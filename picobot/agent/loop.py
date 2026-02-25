@@ -236,6 +236,7 @@ class AgentLoop:
         reasoning_parts: list[str] = []
         tool_calls_by_index: dict[int, dict[str, str]] = {}
         finish_reason = "stop"
+        usage_data = None
 
         try:
             stream = self.provider.chat_stream(
@@ -283,6 +284,10 @@ class AgentLoop:
                 if choice.finish_reason:
                     finish_reason = choice.finish_reason
 
+                # Capture usage from final chunk (when stream_options includes usage)
+                if hasattr(chunk, "usage") and chunk.usage is not None:
+                    usage_data = chunk.usage
+
         except NotImplementedError:
             # Provider doesn't support streaming — fall back to non-streaming
             response = await self.provider.chat(
@@ -317,6 +322,10 @@ class AgentLoop:
             tool_calls=tool_call_requests,
             finish_reason=finish_reason,
             reasoning_content="".join(reasoning_parts) or None,
+            prompt_tokens=getattr(usage_data, "prompt_tokens", 0) if usage_data else 0,
+            completion_tokens=getattr(usage_data, "completion_tokens", 0) if usage_data else 0,
+            total_tokens=getattr(usage_data, "total_tokens", 0) if usage_data else 0,
+            cost_usd=0.0,  # streaming doesn't get cost from LiteLLM directly
         )
 
     async def process_direct(
@@ -398,6 +407,10 @@ class AgentLoop:
                 try:
                     response = await self._call_llm(messages, _log_event if on_event else None)
                     consecutive_errors = 0  # reset on success
+                    tc_logger.record_turn_usage(
+                        response.prompt_tokens, response.completion_tokens,
+                        response.total_tokens, response.cost_usd,
+                    )
                 except Exception as exc:
                     consecutive_errors += 1
                     logger.error(f"LLM call failed (consecutive={consecutive_errors}): {exc}")
