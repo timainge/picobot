@@ -1387,6 +1387,8 @@ def eval_run(
     runs: int = typer.Option(1, "--runs", "-k", help="Number of runs per task (k-runs)"),
     output: str = typer.Option(None, "--output", "-o", help="Write results JSON to file"),
     verbose: bool = typer.Option(False, "--verbose", "-v", help="Show per-task results"),
+    baseline: str = typer.Option(None, "--baseline", help="Compare against a baseline file"),
+    save_baseline: str = typer.Option(None, "--save-baseline", help="Save results as baseline"),
 ):
     """Run eval tasks and report results."""
     from rich.table import Table
@@ -1460,6 +1462,22 @@ def eval_run(
 
     if output_path:
         console.print(f"\n[dim]Results written to {output_path}[/dim]")
+
+    # Save baseline if requested
+    if save_baseline:
+        from picobot.eval.baseline import save_baseline as _save_baseline
+        _save_baseline(suite, Path(save_baseline))
+        console.print(f"[dim]Baseline saved to {save_baseline}[/dim]")
+
+    # Compare against baseline if provided
+    if baseline:
+        from picobot.eval.baseline import compare_baseline
+        comparison = compare_baseline(suite, Path(baseline))
+        console.print("\n[bold]Baseline Comparison:[/bold]")
+        if comparison.has_regressions:
+            console.print(f"[red]{comparison.summary()}[/red]")
+        else:
+            console.print(comparison.summary())
 
 
 if __name__ == "__main__":
