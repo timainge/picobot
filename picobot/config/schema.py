@@ -65,9 +65,37 @@ class BrowserConfig(BaseModel):
     viewportHeight: int = 720
 
 
+class EmbeddingsConfig(BaseModel):
+    """Embeddings configuration for knowledge base."""
+    inference_mode: str = "local"  # "local" or "remote"
+    hype: bool = True              # generate HyPE questions
+
+
 class KnowledgeConfig(BaseModel):
     """Knowledge base configuration."""
     remote: str | None = None
+    embeddings: EmbeddingsConfig = Field(default_factory=EmbeddingsConfig)
+
+
+class MCPServerConfig(BaseModel):
+    """MCP server configuration."""
+    command: str | None = None     # for stdio transport
+    args: list[str] = Field(default_factory=list)
+    env: dict[str, str] = Field(default_factory=dict)
+    url: str | None = None         # for HTTP transport
+    headers: dict[str, str] = Field(default_factory=dict)
+
+
+class MCPSecurityConfig(BaseModel):
+    """MCP security configuration."""
+    allowed_tools: dict[str, list[str]] = Field(default_factory=dict)
+    output_max_tokens: int = 25000
+    hash_tool_descriptions: bool = True
+
+
+class PluginsConfig(BaseModel):
+    """Plugins configuration."""
+    disabled: list[str] = Field(default_factory=list)
 
 
 class ToolsConfig(BaseModel):
@@ -78,6 +106,8 @@ class ToolsConfig(BaseModel):
     restrict_to_workspace: bool = False
     allow_paths: list[str] = Field(default_factory=list)
     block_paths: list[str] = Field(default_factory=list)
+    mcp_servers: dict[str, MCPServerConfig] = Field(default_factory=dict)
+    mcp_security: MCPSecurityConfig = Field(default_factory=MCPSecurityConfig)
 
 
 class Config(BaseSettings):
@@ -86,6 +116,7 @@ class Config(BaseSettings):
     providers: ProvidersConfig = Field(default_factory=ProvidersConfig)
     tools: ToolsConfig = Field(default_factory=ToolsConfig)
     knowledge: KnowledgeConfig = Field(default_factory=KnowledgeConfig)
+    plugins: PluginsConfig = Field(default_factory=PluginsConfig)
 
     @property
     def workspace_path(self) -> Path:
