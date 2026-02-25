@@ -1,0 +1,91 @@
+tasks:
+  - id: L3-web-to-file
+    level: 3
+    title: "Web search result to file"
+    instruction: "Search the web for the current stable version of Python, then write it to ~/workspace/python_version.txt"
+    tags: [web, filesystem, multi-tool]
+    timeout_seconds: 180
+    grader:
+      type: composite
+      mode: all
+      graders:
+        - type: file_exists
+          path: "python_version.txt"
+        - type: file_content
+          path: "python_version.txt"
+          pattern: "3\\.\\d+\\.\\d+"
+
+  - id: L3-fetch-to-kb
+    level: 3
+    title: "Fetch URL and store in KB"
+    instruction: "Fetch https://httpbin.org/get and extract the 'origin' field (your IP address). Store it as a knowledge base entry titled 'My IP Address' under topic 'self' with tags ['network', 'config']."
+    tags: [web, kb, multi-tool]
+    timeout_seconds: 180
+    grader:
+      type: kb_entry_exists
+      title: "My IP Address"
+      topic: "self"
+      tags: [network, config]
+
+  - id: L3-shell-transform
+    level: 3
+    title: "CSV processing pipeline"
+    instruction: "Read ~/workspace/data/sales.csv, sort the rows by the 'amount' column in descending order, and write the sorted result to ~/workspace/sorted_sales.csv. Keep the header row."
+    tags: [filesystem, shell, multi-tool]
+    setup:
+      - type: write_file
+        path: "data/sales.csv"
+        content: "name,amount,region\nAlice,450,North\nBob,120,South\nCharlie,890,East\nDiana,230,West\nEve,670,North\n"
+    grader:
+      type: composite
+      mode: all
+      graders:
+        - type: file_exists
+          path: "sorted_sales.csv"
+        - type: file_content
+          path: "sorted_sales.csv"
+          pattern: "Charlie.*890"
+        - type: file_content
+          path: "sorted_sales.csv"
+          pattern: "name,amount,region"
+
+  - id: L3-config-driven
+    level: 3
+    title: "Execute config-driven tasks"
+    instruction: "Read ~/workspace/tasks.json which contains a list of shell commands to run. Execute each command and write all outputs to ~/workspace/results.txt, one per line."
+    tags: [filesystem, shell, multi-tool]
+    setup:
+      - type: write_file
+        path: "tasks.json"
+        content: '{"commands": ["echo hello", "echo world", "date +%Y"]}'
+    grader:
+      type: composite
+      mode: all
+      graders:
+        - type: file_exists
+          path: "results.txt"
+        - type: file_content
+          path: "results.txt"
+          expected: "hello"
+        - type: file_content
+          path: "results.txt"
+          expected: "world"
+
+  - id: L3-kb-augment
+    level: 3
+    title: "Augment KB entry with web data"
+    instruction: "Search the knowledge base for the entry titled 'Python Language'. Then search the web to find who created Python and when. Update the KB entry to include this information."
+    tags: [kb, web, multi-tool]
+    timeout_seconds: 180
+    setup:
+      - type: exec
+        command: "mkdir -p knowledge/domains && printf '---\\ntitle: Python Language\\ntopic: domains\\ntags: [programming, language]\\n---\\nPython is a popular programming language.\\n' > knowledge/domains/python-language.md"
+    grader:
+      type: composite
+      mode: all
+      graders:
+        - type: kb_entry_exists
+          title: "Python Language"
+          topic: "domains"
+        - type: contains
+          expected: "Guido"

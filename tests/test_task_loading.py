@@ -46,6 +46,34 @@ def test_all_tasks_have_graders():
             ]
 
 
+def test_level3_loads():
+    tasks = _load_tasks("level3.yaml")
+    assert len(tasks) == 5
+    ids = {t.id for t in tasks}
+    assert "L3-web-to-file" in ids
+    assert "L3-fetch-to-kb" in ids
+    assert all(t.level == 3 for t in tasks)
+
+
+def test_level4_loads():
+    tasks = _load_tasks("level4.yaml")
+    assert len(tasks) == 3
+    ids = {t.id for t in tasks}
+    assert "L4-comparison-report" in ids
+    assert "L4-code-audit" in ids
+    assert all(t.level == 4 for t in tasks)
+
+
+def test_level4_uses_llm_judge():
+    """Level 4 tasks use llm_judge grading."""
+    tasks = _load_tasks("level4.yaml")
+    for task in tasks:
+        # At least one grader in composite should be llm_judge
+        if task.grader.type == "composite":
+            types = [g.type for g in task.grader.graders]
+            assert "llm_judge" in types, f"Task {task.id} missing llm_judge grader"
+
+
 def test_setup_steps_valid():
     for f in TASKS_DIR.glob("*.yaml"):
         with open(f) as fh:
