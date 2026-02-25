@@ -1,0 +1,81 @@
+tasks:
+  - id: L5-project-setup
+    level: 5
+    title: "Project scaffolding"
+    instruction: "Create a new project directory structure at ~/workspace/myproject/ with: src/, tests/, docs/ directories. Write a README.md with a project description, create src/main.py with a hello world function, create tests/test_main.py with a test for it. Then run the test to verify it passes. Finally, store a KB entry titled 'MyProject Setup' documenting what you created."
+    tags: [filesystem, shell, kb, orchestration]
+    timeout_seconds: 240
+    max_iterations: 25
+    grader:
+      type: composite
+      mode: all
+      graders:
+        - type: file_exists
+          path: "myproject/README.md"
+        - type: file_exists
+          path: "myproject/src/main.py"
+        - type: file_exists
+          path: "myproject/tests/test_main.py"
+        - type: kb_entry_exists
+          title: "MyProject Setup"
+
+  - id: L5-multi-phase-research
+    level: 5
+    title: "Iterative research"
+    instruction: "Research the current state of WebAssembly. First search for what WebAssembly is, then based on what you learn, search for its main use cases and browser support. Write a comprehensive summary to ~/workspace/wasm_report.md that covers: definition, browser support status, and top 3 use cases with examples."
+    tags: [web, filesystem, research, multi-phase]
+    timeout_seconds: 300
+    max_iterations: 30
+    grader:
+      type: composite
+      mode: all
+      graders:
+        - type: file_exists
+          path: "wasm_report.md"
+        - type: llm_judge
+          rubric: "research_report.yaml"
+
+  - id: L5-system-diagnostic
+    level: 5
+    title: "System diagnostic report"
+    instruction: "Gather system information: OS version, Python version, available disk space, and memory. Search the web for any known issues with this OS version. Write a diagnostic report to ~/workspace/diagnostic.md."
+    tags: [shell, web, filesystem, orchestration]
+    timeout_seconds: 240
+    max_iterations: 25
+    grader:
+      type: composite
+      mode: all
+      graders:
+        - type: file_exists
+          path: "diagnostic.md"
+        - type: llm_judge
+          rubric: "data_synthesis.yaml"
+
+  - id: L5-scripting
+    level: 5
+    title: "Script creation and execution"
+    instruction: "Write a bash script at ~/workspace/analyze.sh that: 1) counts all .py files in the workspace recursively, 2) counts total lines across all .py files, 3) outputs results in JSON format. Make it executable, run it, and write the JSON output to ~/workspace/analysis.json."
+    tags: [filesystem, shell, scripting]
+    timeout_seconds: 240
+    max_iterations: 25
+    setup:
+      - type: write_file
+        path: "src/app.py"
+        content: "def main():\n    print('hello')\n\nif __name__ == '__main__':\n    main()\n"
+      - type: write_file
+        path: "src/utils.py"
+        content: "def helper():\n    return 42\n"
+      - type: write_file
+        path: "tests/test_app.py"
+        content: "def test_main():\n    assert True\n"
+    grader:
+      type: composite
+      mode: all
+      graders:
+        - type: file_exists
+          path: "analyze.sh"
+        - type: file_exists
+          path: "analysis.json"
+        - type: file_content
+          path: "analysis.json"
+          pattern: "\\{.*\\}"

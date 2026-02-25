@@ -1,0 +1,32 @@
+tasks:
+  - id: L6-parallel-research
+    level: 6
+    title: "Parallel sub-agent research"
+    instruction: "Use sub-agents to research three topics in parallel: 1) 'Rust programming language advantages', 2) 'Go programming language advantages', 3) 'Zig programming language advantages'. Wait for all sub-agents to complete, then aggregate their findings into a comparison document at ~/workspace/languages_comparison.md."
+    tags: [subagent, web, research, orchestration]
+    timeout_seconds: 600
+    max_iterations: 40
+    grader:
+      type: composite
+      mode: all
+      graders:
+        - type: file_exists
+          path: "languages_comparison.md"
+        - type: llm_judge
+          rubric: "research_report.yaml"
+
+  - id: L6-pipeline
+    level: 6
+    title: "Sub-agent monitoring pipeline"
+    instruction: "Start a sub-agent that monitors ~/workspace/log.txt for new entries (check every 5 seconds, up to 3 checks). Meanwhile, write 3 log entries to ~/workspace/log.txt with timestamps. After the sub-agent finishes, read its results and write a summary to ~/workspace/pipeline_report.md."
+    tags: [subagent, filesystem, orchestration]
+    timeout_seconds: 300
+    max_iterations: 30
+    grader:
+      type: composite
+      mode: all
+      graders:
+        - type: file_exists
+          path: "pipeline_report.md"
+        - type: file_exists
+          path: "log.txt"

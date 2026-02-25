@@ -74,6 +74,24 @@ def test_level4_uses_llm_judge():
             assert "llm_judge" in types, f"Task {task.id} missing llm_judge grader"
 
 
+def test_level5_loads():
+    tasks = _load_tasks("level5.yaml")
+    assert len(tasks) == 4
+    assert all(t.level == 5 for t in tasks)
+
+
+def test_level6_loads():
+    tasks = _load_tasks("level6.yaml")
+    assert len(tasks) == 2
+    assert all(t.level == 6 for t in tasks)
+
+
+def test_error_recovery_loads():
+    tasks = _load_tasks("error_recovery.yaml")
+    assert len(tasks) == 2
+    assert all("error-recovery" in t.tags for t in tasks)
+
+
 def test_setup_steps_valid():
     for f in TASKS_DIR.glob("*.yaml"):
         with open(f) as fh:
