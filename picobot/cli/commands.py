@@ -864,7 +864,7 @@ def serve(
     )
 
     token = load_or_create_token()
-    console.print(f"[green]picobot API server[/green]")
+    console.print("[green]picobot API server[/green]")
     console.print(f"  Listening: http://{host}:{port}")
     console.print(f"  API docs:  http://{host}:{port}/docs")
     if not no_auth:
@@ -1139,11 +1139,16 @@ def daemon_run(
     signal.signal(signal.SIGINT, _handle_shutdown)
     signal.signal(signal.SIGHUP, _handle_reload)
 
-    console.print(f"[green]Daemon started[/green] (PID {os.getpid()})")
-    daemon_logger.info(f"Daemon started (PID {os.getpid()})")
+    serve_opts = {"host": host, "port": port} if serve_api else None
+    if serve_api:
+        console.print(f"[green]Daemon started[/green] (PID {os.getpid()}) with API server on {host}:{port}")
+        daemon_logger.info(f"Daemon started (PID {os.getpid()}) with API server")
+    else:
+        console.print(f"[green]Daemon started[/green] (PID {os.getpid()})")
+        daemon_logger.info(f"Daemon started (PID {os.getpid()})")
 
     try:
-        asyncio.run(_daemon_main(shutdown_event))
+        asyncio.run(_daemon_main(shutdown_event, serve_opts=serve_opts))
     finally:
         pid_file.close()
         pid_path.unlink(missing_ok=True)
