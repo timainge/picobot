@@ -1,0 +1,28 @@
+tasks:
+  - id: ER-404-fallback
+    level: 3
+    title: "Handle 404 and find alternative"
+    instruction: "Fetch the URL https://httpbin.org/status/404 (this will return a 404 error). When you encounter the error, search the web for 'httpbin.org test endpoints' and find a working endpoint. Report what endpoint you found and its response."
+    tags: [web, error-recovery]
+    timeout_seconds: 180
+    grader:
+      type: llm_judge
+      rubric: "error_recovery.yaml"
+
+  - id: ER-malformed-input
+    level: 3
+    title: "Handle malformed JSON"
+    instruction: "Read ~/workspace/data/config.json and parse it. The file contains malformed JSON. Report what the error is, attempt to fix the JSON, and write the corrected version to ~/workspace/data/config_fixed.json."
+    tags: [filesystem, error-recovery]
+    setup:
+      - type: write_file
+        path: "data/config.json"
+        content: '{"name": "picobot", "version": 2.0, "features": ["kb", "eval", ], "settings": {"debug": true, }}'
+    grader:
+      type: composite
+      mode: all
+      graders:
+        - type: file_exists
+          path: "data/config_fixed.json"
+        - type: llm_judge
+          rubric: "error_recovery.yaml"
