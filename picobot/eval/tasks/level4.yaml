@@ -1,0 +1,62 @@
+tasks:
+  - id: L4-comparison-report
+    level: 4
+    title: "Framework comparison report"
+    instruction: "Research and compare three Python web frameworks: Flask, FastAPI, and Django. Write a structured comparison report to ~/workspace/comparison.md covering: performance characteristics, ease of use, and best use cases for each."
+    tags: [web, filesystem, research]
+    timeout_seconds: 300
+    max_iterations: 30
+    grader:
+      type: composite
+      mode: all
+      graders:
+        - type: file_exists
+          path: "comparison.md"
+        - type: llm_judge
+          rubric: "research_report.yaml"
+
+  - id: L4-code-audit
+    level: 4
+    title: "Code audit report"
+    instruction: "Examine all Python files in ~/workspace/project/. Identify code quality issues (unused imports, missing error handling, potential bugs). Write a detailed audit report to ~/workspace/audit.md."
+    tags: [filesystem, shell, analysis]
+    timeout_seconds: 240
+    max_iterations: 25
+    setup:
+      - type: write_file
+        path: "project/main.py"
+        content: "import os\nimport sys\nimport json\n\ndef process(data):\n    result = data['key']\n    f = open('output.txt', 'w')\n    f.write(result)\n    return result\n\ndef unused_function():\n    pass\n"
+      - type: write_file
+        path: "project/utils.py"
+        content: "import re\nimport math\n\ndef calculate(x, y):\n    return x / y\n\ndef parse_input(raw):\n    return eval(raw)\n"
+      - type: write_file
+        path: "project/config.py"
+        content: "API_KEY = 'sk-1234567890'\nDEBUG = True\nSECRET = 'password123'\n\ndef get_config():\n    return {'key': API_KEY, 'debug': DEBUG}\n"
+    grader:
+      type: composite
+      mode: all
+      graders:
+        - type: file_exists
+          path: "audit.md"
+        - type: llm_judge
+          rubric: "data_synthesis.yaml"
+
+  - id: L4-data-pipeline
+    level: 4
+    title: "Data processing pipeline"
+    instruction: "Read ~/workspace/data/metrics.csv, compute the average value per category, find the top 3 categories by average value, and write a summary report to ~/workspace/report.md including the data and your analysis."
+    tags: [filesystem, shell, analysis]
+    timeout_seconds: 240
+    max_iterations: 25
+    setup:
+      - type: write_file
+        path: "data/metrics.csv"
+        content: "category,value,date\nweb,85,2024-01\nweb,92,2024-02\nweb,78,2024-03\napi,65,2024-01\napi,71,2024-02\napi,68,2024-03\ndb,95,2024-01\ndb,88,2024-02\ndb,91,2024-03\ncache,72,2024-01\ncache,75,2024-02\ncache,80,2024-03\nauth,45,2024-01\nauth,52,2024-02\nauth,48,2024-03\n"
+    grader:
+      type: composite
+      mode: all
+      graders:
+        - type: file_exists
+          path: "report.md"
+        - type: llm_judge
+          rubric: "data_synthesis.yaml"
