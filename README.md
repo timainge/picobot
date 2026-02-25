@@ -74,12 +74,38 @@ picobot agent --stream --show-tools  # stream + see tool calls
 | `picobot cron add "message" --every 3600` | Add a recurring job (seconds) |
 | `picobot cron add "message" --cron "0 9 * * *"` | Add a cron-scheduled job |
 | `picobot cron remove <id>` | Remove a job |
+| `picobot serve` | Start the universal API server (REST + WebSocket on port 7700) |
+| `picobot serve --port 8080` | Custom port |
+| `picobot serve --no-auth` | Disable auth (development only) |
 | `picobot daemon run` | Run daemon in foreground (for service managers) |
+| `picobot daemon run --serve` | Run daemon with API server |
 | `picobot daemon install` | Generate and install OS service (launchd/systemd) |
 | `picobot daemon status` | Check daemon status |
 | `picobot kb sync` | Sync knowledge base with git remote |
+| `picobot kb reindex` | Rebuild search indexes (FTS5 + embeddings + HyPE) |
+| `picobot kb reindex --force` | Full rebuild — clear cache, regenerate all HyPE questions |
+| `picobot eval list` | List all 26 eval tasks (filter with `--level N`) |
+| `picobot eval run` | Run eval suite (`--level`, `--task`, `--runs`, `--output`, `--baseline`) |
 
 Interactive mode exits: `exit`, `quit`, `/exit`, `/quit`, `:q`, or `Ctrl+C`.
+
+## API Server
+
+`picobot serve` starts a universal API that exposes picobot's full capabilities over REST and WebSocket. External clients (Telegram bots, Slack bots, web UIs, mobile apps) consume this API instead of embedding platform-specific code in picobot.
+
+```bash
+picobot serve                  # starts on 127.0.0.1:7700, prints auth token
+```
+
+**REST** (`/api/v1/...`) provides CRUD for sessions, knowledge base, cron jobs, sub-agents, tools, config, and workspace files. **WebSocket** (`/ws`) handles real-time conversation (streaming agent responses) and observation (subscribe to state-change events like sub-agent completion or cron triggers).
+
+All endpoints require a Bearer token (auto-generated at `~/.picobot/api_token`):
+
+```bash
+curl -H "Authorization: Bearer $(cat ~/.picobot/api_token)" http://localhost:7700/api/v1/status
+```
+
+OpenAPI docs are served at `http://localhost:7700/docs`. See [docs/research/channel-integrations/channel-readme.md](docs/research/channel-integrations/channel-readme.md) for the full endpoint reference, WebSocket protocol, and integration guide.
 
 ## How It Differs from Nanobot
 
@@ -89,7 +115,7 @@ Picobot started as a research fork of nanobot. The core change was cutting 70% o
 
 **Simplified**: Config from 287 to ~100 lines. Agent loop from MessageBus consumer to direct `process_direct()`. Providers from 12-provider registry to single LiteLLM abstraction.
 
-**Added**: Progressive knowledge base with YAML frontmatter and two-phase search. Self-improvement skills. Token budget management and error recovery. Browser automation via Playwright. Sub-agent depth tracking and context anchoring. TUI and web dashboards. Daemon mode. JSON-over-stdio protocol. KB git sync. Accessibility and test automation skills. Structured tracing.
+**Added**: Progressive knowledge base with hybrid search (frontmatter + FTS5 + semantic embeddings + HyPE). Self-improvement skills. Token budget management and error recovery. Browser automation via Playwright. Sub-agent depth tracking and context anchoring. TUI and web dashboards. Daemon mode. JSON-over-stdio protocol. Universal REST + WebSocket API server. KB git sync. Accessibility and test automation skills. Structured tracing.
 
 See the [full documentation](docs/index.md) for detailed guides on every feature.
 
@@ -109,12 +135,15 @@ Config file: `~/.picobot/config.json`
 | `tools.restrictToWorkspace` | Sandbox agent to workspace directory |
 | `tools.allowPaths` / `blockPaths` | Path access control lists |
 | `knowledge.remote` | Git remote URL for KB sync |
+| `knowledge.embeddings.inference_mode` | `"local"` (offline GGUF) or `"remote"` (Nomic API) |
+| `knowledge.embeddings.hype` | Generate HyPE questions on store/reindex (default: `true`) |
 
 ## Data Layout
 
 ```
 ~/.picobot/
   config.json                     — user configuration
+  api_token                       — API server bearer token (auto-generated)
   workspace/
     IDENTITY.md                   — agent identity (templated)
     AGENTS.md                     — behavioral instructions
@@ -132,6 +161,7 @@ Config file: `~/.picobot/config.json`
     cron/jobs.json                — scheduled jobs
     traces/traces.jsonl           — structured execution traces
     screenshots/                  — browser screenshots
+    embeddings.npz                — cached embedding + HyPE vectors
 ```
 
 ## License
