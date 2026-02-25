@@ -8,6 +8,7 @@ from typing import Any
 
 from picobot.agent.knowledge import KnowledgeBase
 from picobot.agent.skills import SkillsLoader
+from picobot.agent.tool_groups import ToolGroupRegistry
 
 
 class ContextBuilder:
@@ -49,6 +50,19 @@ class ContextBuilder:
         kb_context = self.knowledge.get_context_summary()
         if kb_context:
             parts.append(f"# Knowledge Base\n\n{kb_context}")
+
+        # Tool groups available on demand
+        tg_registry = ToolGroupRegistry(self.knowledge)
+        summaries = tg_registry.list_summaries()
+        if summaries:
+            tg_lines = ["The following tool groups can be loaded on demand using tool_search:\n"]
+            for s in summaries:
+                source_label = f"source: {s['source']}" if s['source'] else ""
+                count_label = f"{s['tool_count']} tools" if s['tool_count'] else ""
+                meta = ", ".join(filter(None, [source_label, count_label]))
+                tg_lines.append(f"- {s['title']}" + (f" ({meta})" if meta else ""))
+            tg_lines.append("\nUse tool_search(query=\"...\") to find and load relevant tools.")
+            parts.append("# Available Tool Groups\n\n" + "\n".join(tg_lines))
 
         # Pending TODOs
         todo_content = self._load_todo()
