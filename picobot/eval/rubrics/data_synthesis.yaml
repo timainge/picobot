@@ -1,0 +1,25 @@
+family: data_synthesis
+scoring: 3-point
+description: "Evaluates tasks requiring data collection, processing, and synthesis from multiple sources."
+criteria:
+  - name: data_completeness
+    description: "Were all required data sources accessed and processed?"
+    weight: 1.0
+    levels:
+      2: "All specified data sources accessed, data fully extracted and processed."
+      1: "Most data sources accessed but some data missing or incompletely processed."
+      0: "Major data sources missed or data extraction failed."
+  - name: synthesis_quality
+    description: "Is the synthesized output accurate and well-integrated?"
+    weight: 1.0
+    levels:
+      2: "Data from multiple sources well-integrated, accurate transformations, clear presentation."
+      1: "Data combined but with minor integration issues or formatting inconsistencies."
+      0: "Data not meaningfully combined, raw dumps, or significant processing errors."
+  - name: output_format
+    description: "Does the output match the requested format?"
+    weight: 0.5
+    levels:
+      2: "Output exactly matches requested format with proper structure."
+      1: "Output mostly matches format with minor deviations."
+      0: "Output format significantly different from what was requested."
