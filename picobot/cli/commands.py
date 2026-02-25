@@ -114,9 +114,9 @@ def _init_prompt_session() -> None:
     )
 
 
-def _print_agent_response(response: str, render_markdown: bool) -> None:
+def _print_agent_response(response, render_markdown: bool) -> None:
     """Render assistant response."""
-    content = response or ""
+    content = str(response) if response else ""
     body = Markdown(content) if render_markdown else Text(content)
     console.print()
     console.print(f"[cyan]{__logo__} picobot[/cyan]")

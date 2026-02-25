@@ -286,7 +286,7 @@ async def test_process_direct_tool_events(tmp_path):
 
     response = await loop.process_direct("list topics", "test", on_event=on_event)
 
-    assert response == "Here are the topics."
+    assert str(response) == "Here are the topics."
     tool_starts = [e for e in events if isinstance(e, ToolCallStart)]
     tool_dones = [e for e in events if isinstance(e, ToolCallDone)]
     assert len(tool_starts) == 1
@@ -310,7 +310,7 @@ async def test_process_direct_no_event_unchanged(tmp_path):
     loop = AgentLoop(provider=provider, workspace=tmp_path)
 
     response = await loop.process_direct("hello", "test")
-    assert response == "Simple response."
+    assert str(response) == "Simple response."
 
 
 # ---------------------------------------------------------------------------

@@ -171,7 +171,7 @@ class JsonChannel:
             )
             self._emit({
                 "type": "response",
-                "content": result,
+                "content": str(result),
                 "session": session,
             })
         except Exception:
