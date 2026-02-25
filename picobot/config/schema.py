@@ -65,9 +65,16 @@ class BrowserConfig(BaseModel):
     viewportHeight: int = 720
 
 
+class EmbeddingsConfig(BaseModel):
+    """Embedding index configuration."""
+    inference_mode: str = "local"  # "local" or "remote"
+    hype: bool = True  # generate HyPE questions on store
+
+
 class KnowledgeConfig(BaseModel):
     """Knowledge base configuration."""
     remote: str | None = None
+    embeddings: EmbeddingsConfig = Field(default_factory=EmbeddingsConfig)
 
 
 class ToolsConfig(BaseModel):
