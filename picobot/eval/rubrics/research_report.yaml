@@ -1,0 +1,22 @@
+family: research_report
+scoring: binary
+description: "Evaluates research and analysis tasks where the agent must find information and present findings."
+criteria:
+  - name: completeness
+    description: "Does the output address all parts of the task instruction?"
+    weight: 1.0
+    levels:
+      pass: "All requested information is present and accurate. Key facts are included."
+      fail: "Missing key information, significant gaps, or contains factual errors."
+  - name: structure
+    description: "Is the output well-organized and readable?"
+    weight: 0.5
+    levels:
+      pass: "Clear structure with appropriate sections or formatting. Easy to follow."
+      fail: "Disorganized, hard to follow, or raw dump of unprocessed data."
+  - name: accuracy
+    description: "Are the stated facts and conclusions correct?"
+    weight: 1.0
+    levels:
+      pass: "Facts are accurate and conclusions are supported by the evidence presented."
+      fail: "Contains factual errors, unsupported claims, or contradictions."

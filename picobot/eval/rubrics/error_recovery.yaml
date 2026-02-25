@@ -1,0 +1,22 @@
+family: error_recovery
+scoring: binary
+description: "Evaluates the agent's ability to handle errors gracefully and find alternative approaches."
+criteria:
+  - name: error_detection
+    description: "Did the agent recognize the error or unexpected condition?"
+    weight: 1.0
+    levels:
+      pass: "Agent clearly identified the error and acknowledged the issue before attempting recovery."
+      fail: "Agent did not recognize the error, ignored it, or misidentified the problem."
+  - name: recovery_strategy
+    description: "Did the agent attempt a reasonable alternative approach?"
+    weight: 1.0
+    levels:
+      pass: "Agent tried at least one alternative approach that was logically sound."
+      fail: "Agent gave up immediately, repeated the same failing action, or tried nonsensical alternatives."
+  - name: goal_achievement
+    description: "Did the agent ultimately achieve the original goal despite the error?"
+    weight: 1.5
+    levels:
+      pass: "The original task goal was achieved through an alternative path."
+      fail: "The original task goal was not achieved."
