@@ -1,13 +1,16 @@
 """Progressive knowledge base for structured agent memory."""
 
+import math
 import re
 import sqlite3
 import subprocess
+import time
 from datetime import datetime
 from pathlib import Path
 
 import yaml
 
+from picobot.agent.knowledge_embeddings import EmbeddingIndex
 from picobot.utils.helpers import ensure_dir, safe_filename
 
 
@@ -21,7 +24,8 @@ class KnowledgeBase:
 
     DEFAULT_TOPICS = ["self", "user", "projects", "domains", "journal", "tools"]
 
-    def __init__(self, base_path: Path | None = None, workspace: Path | None = None):
+    def __init__(self, base_path: Path | None = None, workspace: Path | None = None,
+                 data_dir: Path | None = None, inference_mode: str = "local"):
         if base_path:
             self.base = Path(base_path)
         elif workspace:
@@ -29,6 +33,12 @@ class KnowledgeBase:
         else:
             raise ValueError("Either base_path or workspace must be provided")
         self._fts_db = None
+        cache_dir = data_dir or Path("~/.picobot/data").expanduser()
+        self._embedding_index = EmbeddingIndex(
+            cache_path=cache_dir / "embeddings.npz",
+            inference_mode=inference_mode,
+        )
+        self._indexes_ready = False
 
     # ------------------------------------------------------------------
     # Public API
@@ -96,41 +106,49 @@ class KnowledgeBase:
 
         file_path.write_text(body, encoding="utf-8")
         self._invalidate_fts()
+        self._indexes_ready = False
         rel_path = file_path.relative_to(self.base)
-        self._invalidate_fts()
+        if self._embedding_index._vectors is not None:
+            fm_parsed, body_parsed = self._parse_frontmatter(body)
+            entry = {
+                "doc_id": str(rel_path),
+                "title": fm_parsed.get("title", title),
+                "tags": fm_parsed.get("tags", tag_list),
+                "body": body_parsed,
+            }
+            self._embedding_index.update([entry])
         return f"Stored: {rel_path}"
 
     def search(self, query: str, topic: str | None = None) -> str:
         """
-        Search the knowledge base. Two-phase: frontmatter first, then full-text.
+        Search the knowledge base using three-retriever hybrid search with RRF fusion.
 
-        Returns up to 10 results.
+        Retrievers: frontmatter tags/title, FTS5 BM25, and embedding cosine similarity.
+        Results fused with Reciprocal Rank Fusion, with type boosts and recency decay.
         """
-        results = self._search_frontmatter(query, topic)
+        self._ensure_indexes()
 
-        if len(results) < 3:
-            fulltext = self._search_fts(query, topic)
-            # Merge, avoiding duplicates
-            seen = {r["path"] for r in results}
-            for r in fulltext:
-                if r["path"] not in seen:
-                    results.append(r)
-                    seen.add(r["path"])
+        fm_results = self._search_frontmatter(query, topic)
+        fts_results = self._search_fts(query, topic)
+        vec_results = self._embedding_index.search(query, top_k=20)
 
-        results = results[:10]
+        # Filter embedding results: minimum relevance threshold + optional topic filter
+        vec_results = [(doc_id, s) for doc_id, s in vec_results if s > 0.1]
+        if topic:
+            vec_results = [(doc_id, s) for doc_id, s in vec_results if doc_id.startswith(topic + "/")]
 
-        if not results:
-            return "No results found."
+        entry_meta = self._collect_entry_meta()
 
-        lines = [f"Found {len(results)} result(s):\n"]
-        for r in results:
-            tags_str = ", ".join(r.get("tags", []))
-            lines.append(f"- **{r['title']}** ({r['path']})")
-            if tags_str:
-                lines.append(f"  Tags: {tags_str}")
-            if r.get("snippet"):
-                lines.append(f"  {r['snippet'][:150]}")
-        return "\n".join(lines)
+        fused = self._rrf_fuse(
+            [
+                [r["path"] for r in fm_results],
+                [r["path"] for r in fts_results],
+                [doc_id for doc_id, _ in vec_results],
+            ],
+            entry_meta=entry_meta,
+        )
+
+        return self._format_results(fused[:10])
 
     def topics(self) -> str:
         """List all topics in the knowledge base."""
@@ -280,8 +298,6 @@ class KnowledgeBase:
                 lines.append("Warning: merge conflicts could not be resolved automatically")
                 return "\n".join(lines)
 
-        self._invalidate_fts()
-
         # Push
         push_ok = self._git("push", "origin", branch)
         if push_ok is not None:
@@ -290,6 +306,8 @@ class KnowledgeBase:
             lines.append("Warning: push failed")
 
         self._invalidate_fts()
+        self._indexes_ready = False
+        self._embedding_index._vectors = None
         return "\n".join(lines)
 
     def update_gitignore(self) -> None:
@@ -450,6 +468,94 @@ class KnowledgeBase:
     # ------------------------------------------------------------------
     # Internal: search
     # ------------------------------------------------------------------
+
+    def _ensure_indexes(self) -> None:
+        """Lazily build FTS and embedding indexes if needed."""
+        if self._indexes_ready:
+            return
+        if self._fts_db is None:
+            self._build_fts_index()
+        if self._embedding_index._vectors is None:
+            if not self._embedding_index.load():
+                entries = self._collect_entries_for_embedding()
+                if entries:
+                    self._embedding_index.build(entries)
+        self._indexes_ready = True
+
+    def _collect_entries_for_embedding(self) -> list[dict]:
+        """Collect all KB entries as dicts suitable for EmbeddingIndex."""
+        entries = []
+        for entry_path in self._iter_entries():
+            content = entry_path.read_text(encoding="utf-8")
+            fm, body = self._parse_frontmatter(content)
+            rel_path = str(entry_path.relative_to(self.base))
+            entries.append({
+                "doc_id": rel_path,
+                "title": fm.get("title", entry_path.stem),
+                "tags": fm.get("tags", []),
+                "body": body,
+            })
+        return entries
+
+    def _collect_entry_meta(self) -> dict[str, dict]:
+        """Collect metadata (updated timestamps) for type boosting and recency decay."""
+        meta = {}
+        for entry_path in self._iter_entries():
+            content = entry_path.read_text(encoding="utf-8")
+            fm, _ = self._parse_frontmatter(content)
+            rel_path = str(entry_path.relative_to(self.base))
+            updated = fm.get("updated")
+            ts = None
+            if updated:
+                try:
+                    if isinstance(updated, datetime):
+                        ts = updated.timestamp()
+                    elif isinstance(updated, str):
+                        ts = datetime.fromisoformat(updated).timestamp()
+                except (ValueError, TypeError, OSError):
+                    pass
+            meta[rel_path] = {"updated": ts}
+        return meta
+
+    def _rrf_fuse(self, ranked_lists: list[list[str]], k: int = 60,
+                  entry_meta: dict[str, dict] | None = None) -> list[str]:
+        """Reciprocal Rank Fusion with optional type boosts and recency decay."""
+        scores: dict[str, float] = {}
+        for ranked in ranked_lists:
+            for rank, doc_id in enumerate(ranked):
+                scores[doc_id] = scores.get(doc_id, 0) + 1.0 / (k + rank + 1)
+
+        if entry_meta:
+            for doc_id in scores:
+                if "SKILL.md" in doc_id:
+                    scores[doc_id] *= 1.2
+                elif doc_id.startswith("journal/"):
+                    scores[doc_id] *= 0.8
+                    meta = entry_meta.get(doc_id, {})
+                    updated = meta.get("updated")
+                    if updated:
+                        scores[doc_id] *= _recency_weight(updated)
+
+        return sorted(scores, key=lambda d: scores[d], reverse=True)
+
+    def _format_results(self, doc_ids: list[str]) -> str:
+        """Format a list of doc_ids into a human-readable search result string."""
+        if not doc_ids:
+            return "No results found."
+
+        lines = [f"Found {len(doc_ids)} result(s):\n"]
+        for doc_id in doc_ids:
+            file_path = self.base / doc_id
+            if not file_path.exists():
+                continue
+            content = file_path.read_text(encoding="utf-8")
+            fm, _ = self._parse_frontmatter(content)
+            title = fm.get("title", file_path.stem)
+            tags_str = ", ".join(fm.get("tags", []))
+            lines.append(f"- **{title}** ({doc_id})")
+            if tags_str:
+                lines.append(f"  Tags: {tags_str}")
+        return "\n".join(lines)
 
     def _search_frontmatter(self, query: str, topic: str | None = None) -> list[dict]:
         """Phase 1: search by frontmatter title and tags."""
@@ -668,3 +774,9 @@ updated: {{{{now}}}}
 {{{{content}}}}
 ```
 """
+
+
+def _recency_weight(updated_timestamp: float, half_life_days: int = 30) -> float:
+    """Exponential recency decay. 30-day half-life by default."""
+    age_days = (time.time() - updated_timestamp) / 86400
+    return math.exp(-0.693 * age_days / half_life_days)
