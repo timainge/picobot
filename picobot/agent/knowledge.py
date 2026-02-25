@@ -583,6 +583,8 @@ class KnowledgeBase:
             for doc_id in scores:
                 if "SKILL.md" in doc_id:
                     scores[doc_id] *= 1.2
+                elif doc_id.startswith("tools/"):
+                    scores[doc_id] *= 1.2
                 elif doc_id.startswith("journal/"):
                     scores[doc_id] *= 0.8
                     meta = entry_meta.get(doc_id, {})
