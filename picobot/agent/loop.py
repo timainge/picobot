@@ -18,8 +18,10 @@ from picobot.agent.events import (
     ToolCallDone,
     ToolCallStart,
 )
+from picobot.agent.knowledge import KnowledgeBase
 from picobot.agent.result import AgentResult
 from picobot.agent.subagent import SubagentManager
+from picobot.agent.tool_groups import ToolGroupRegistry
 from picobot.agent.tools.browser import PLAYWRIGHT_AVAILABLE
 from picobot.agent.tools.cron import CronTool
 from picobot.agent.tools.filesystem import EditFileTool, ListDirTool, ReadFileTool, WriteFileTool
@@ -29,6 +31,7 @@ from picobot.agent.tools.registry import ToolRegistry
 from picobot.agent.tools.shell import ExecTool
 from picobot.agent.tools.spawn import SpawnTool
 from picobot.agent.tools.subagent_status import CheckSubagentsTool
+from picobot.agent.tools.tool_search import ToolSearchTool
 from picobot.agent.tools.web import WebFetchTool, WebSearchTool
 from picobot.providers.base import LLMProvider, LLMResponse, ToolCallRequest
 from picobot.session.manager import SessionManager, trim_history
@@ -135,6 +138,7 @@ class AgentLoop:
             workspace, max_history_messages=max_history_messages,
         )
         self.tools = ToolRegistry()
+        self.tool_group_registry = ToolGroupRegistry(KnowledgeBase(workspace=workspace))
         self.subagents = SubagentManager(
             provider=provider,
             workspace=workspace,
@@ -190,6 +194,11 @@ class AgentLoop:
 
         if self.cron_service:
             self.tools.register(CronTool(cron_service=self.cron_service))
+
+        self.tools.register(ToolSearchTool(
+            tool_group_registry=self.tool_group_registry,
+            tool_registry=self.tools,
+        ))
 
     async def _call_llm(
         self,
