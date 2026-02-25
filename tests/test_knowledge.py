@@ -459,3 +459,64 @@ def test_self_improve_skill_content(tmp_path):
     assert content is not None
     assert "Proposal" in content
     assert "Safety" in content
+
+
+# ---------------------------------------------------------------------------
+# FTS5 search tests
+# ---------------------------------------------------------------------------
+
+
+def test_fts_stemming(tmp_path):
+    from picobot.agent.knowledge import KnowledgeBase
+
+    kb = KnowledgeBase(workspace=tmp_path)
+    kb.ensure_structure()
+
+    # "running" and "jumped" in the body; search with base forms "run" and "jump"
+    # Porter stemmer maps "running" -> "run" and "jumped" -> "jump"
+    kb.store("domains", "Forest Activity", "the runner was running and jumped over the stream", tags=["nature"])
+    results = kb._search_fulltext("run jump")
+    assert len(results) > 0
+    assert any("Forest" in r["title"] for r in results)
+
+
+def test_fts_bm25_ordering(tmp_path):
+    from picobot.agent.knowledge import KnowledgeBase
+
+    kb = KnowledgeBase(workspace=tmp_path)
+    kb.ensure_structure()
+
+    kb.store("domains", "Python heavy", "python python python is excellent for scripting tasks", tags=["language"])
+    kb.store("domains", "Python light", "this document covers many programming topics", tags=["programming"])
+    results = kb._search_fulltext("python")
+    assert len(results) >= 2
+    titles = [r["title"] for r in results]
+    assert titles.index("Python heavy") < titles.index("Python light")
+
+
+def test_fts_rebuild_on_store(tmp_path):
+    from picobot.agent.knowledge import KnowledgeBase
+
+    kb = KnowledgeBase(workspace=tmp_path)
+    kb.ensure_structure()
+
+    kb.store("domains", "Entry Alpha", "unique content about alphanumeric codes and sequences", tags=[])
+    results_a = kb._search_fulltext("alphanumeric")
+    assert any("Alpha" in r["title"] for r in results_a)
+
+    kb.store("domains", "Entry Beta", "unique content about betamax recordings and tapes", tags=[])
+    results_b = kb._search_fulltext("betamax")
+    assert any("Beta" in r["title"] for r in results_b)
+
+
+def test_fts_topic_filter(tmp_path):
+    from picobot.agent.knowledge import KnowledgeBase
+
+    kb = KnowledgeBase(workspace=tmp_path)
+    kb.ensure_structure()
+
+    kb.store("user", "User galaxy info", "galaxy is a great smartphone device from Samsung", tags=[])
+    kb.store("domains", "Domain galaxy info", "galaxy is a vast collection of stars in astronomy", tags=[])
+    results = kb._search_fulltext("galaxy", topic="user")
+    assert len(results) > 0
+    assert all(r["path"].startswith("user/") for r in results)
