@@ -1,6 +1,7 @@
 """Progressive knowledge base for structured agent memory."""
 
 import re
+import sqlite3
 import subprocess
 from datetime import datetime
 from pathlib import Path
@@ -27,6 +28,7 @@ class KnowledgeBase:
             self.base = Path(workspace) / "knowledge"
         else:
             raise ValueError("Either base_path or workspace must be provided")
+        self._fts_db = None
 
     # ------------------------------------------------------------------
     # Public API
@@ -93,6 +95,7 @@ class KnowledgeBase:
                 counter += 1
 
         file_path.write_text(body, encoding="utf-8")
+        self._invalidate_fts()
         rel_path = file_path.relative_to(self.base)
         return f"Stored: {rel_path}"
 
@@ -281,6 +284,7 @@ class KnowledgeBase:
         else:
             lines.append("Warning: push failed")
 
+        self._invalidate_fts()
         return "\n".join(lines)
 
     def update_gitignore(self) -> None:
@@ -474,41 +478,60 @@ class KnowledgeBase:
         results.sort(key=lambda r: r["score"], reverse=True)
         return results
 
+    def _build_fts_index(self) -> None:
+        """Build an in-memory FTS5 index from all KB entries."""
+        db = sqlite3.connect(":memory:")
+        db.execute(
+            "CREATE VIRTUAL TABLE kb_fts USING fts5(doc_id, title, tags, body, tokenize='porter')"
+        )
+        for entry_path in self._iter_entries():
+            content = entry_path.read_text(encoding="utf-8")
+            fm, body = self._parse_frontmatter(content)
+            rel_path = entry_path.relative_to(self.base)
+            title = fm.get("title", entry_path.stem)
+            tags_csv = ", ".join(fm.get("tags", []))
+            db.execute(
+                "INSERT INTO kb_fts(doc_id, title, tags, body) VALUES (?, ?, ?, ?)",
+                (str(rel_path), title, tags_csv, body),
+            )
+        db.commit()
+        self._fts_db = db
+
+    def _invalidate_fts(self) -> None:
+        """Invalidate the FTS index so it will be rebuilt on next search."""
+        self._fts_db = None
+
     def _search_fulltext(self, query: str, topic: str | None = None) -> list[dict]:
-        """Phase 2: case-insensitive substring search on file bodies."""
+        """Phase 2: FTS5 full-text search with BM25 ranking and Porter stemming."""
         terms = self._query_terms(query)
         if not terms:
             return []
 
+        if self._fts_db is None:
+            self._build_fts_index()
+
+        fts_query = " ".join(terms)
+        try:
+            rows = self._fts_db.execute(
+                "SELECT doc_id, title, tags, rank FROM kb_fts WHERE kb_fts MATCH ? ORDER BY rank LIMIT 20",
+                (fts_query,),
+            ).fetchall()
+        except Exception:
+            return []
+
         results = []
-        for entry_path in self._iter_entries(topic):
-            content = entry_path.read_text(encoding="utf-8")
-            fm, body = self._parse_frontmatter(content)
-            body_lower = body.lower()
+        for doc_id, title, tags_str, rank in rows:
+            if topic and not doc_id.startswith(topic + "/"):
+                continue
+            tags = [t.strip() for t in tags_str.split(",") if t.strip()] if tags_str else []
+            results.append({
+                "path": doc_id,
+                "title": title,
+                "tags": tags,
+                "score": -rank if rank else 0.0,
+                "snippet": "",
+            })
 
-            overlap = sum(1 for t in terms if t in body_lower)
-            if overlap > 0:
-                score = overlap / len(terms)
-                rel_path = str(entry_path.relative_to(self.base))
-                # Extract snippet around first match
-                snippet = ""
-                for t in terms:
-                    idx = body_lower.find(t)
-                    if idx >= 0:
-                        start = max(0, idx - 40)
-                        end = min(len(body), idx + 60)
-                        snippet = "..." + body[start:end].strip() + "..."
-                        break
-
-                results.append({
-                    "path": rel_path,
-                    "title": fm.get("title", entry_path.stem),
-                    "tags": fm.get("tags", []),
-                    "score": score,
-                    "snippet": snippet,
-                })
-
-        results.sort(key=lambda r: r["score"], reverse=True)
         return results
 
     def _find_duplicates(self, topic: str, title: str, content: str) -> list[dict]:
