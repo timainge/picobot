@@ -103,7 +103,8 @@ def client(mock_services):
     app.state.config = mock_services.config
     app.state.event_bus = MagicMock()
 
-    return TestClient(app)
+    with TestClient(app) as c:
+        yield c
 
 
 # ------------------------------------------------------------------

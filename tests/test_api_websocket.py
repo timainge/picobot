@@ -55,7 +55,8 @@ def ws_app(mock_agent_loop, mock_session_manager, event_bus, tmp_path):
     app.state.event_bus = event_bus
 
     with patch("picobot.api.auth.TOKEN_PATH", token_path):
-        yield TestClient(app)
+        with TestClient(app) as c:
+            yield c
 
 
 # ------------------------------------------------------------------

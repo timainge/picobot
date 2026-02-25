@@ -82,3 +82,8 @@ ignore = ["E501", "N803", "N815"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+filterwarnings = [
+    "error",
+    # asyncio event loop cleanup during interpreter shutdown — not actionable
+    "ignore::pytest.PytestUnraisableExceptionWarning",
+]

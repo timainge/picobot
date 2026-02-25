@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import re
 import subprocess
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -87,7 +87,7 @@ def _ms_to_iso(ms: int | None) -> str | None:
     """Convert a milliseconds-since-epoch timestamp to ISO 8601 string."""
     if ms is None:
         return None
-    return datetime.utcfromtimestamp(ms / 1000).isoformat() + "Z"
+    return datetime.fromtimestamp(ms / 1000, UTC).isoformat().replace("+00:00", "Z")
 
 
 def _deep_merge(base: dict, override: dict) -> dict:

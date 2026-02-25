@@ -3,11 +3,16 @@
 import json
 from unittest.mock import patch
 
+import pytest
 from fastapi.testclient import TestClient
 
 from picobot.web.app import app
 
-client = TestClient(app)
+
+@pytest.fixture
+def client():
+    with TestClient(app) as c:
+        yield c
 
 
 # ------------------------------------------------------------------
@@ -111,7 +116,7 @@ def _patch_all():
 # ------------------------------------------------------------------
 
 
-def test_index_returns_html():
+def test_index_returns_html(client):
     """The index page should return valid HTML containing dashboard panels."""
     patches = _patch_all()
     for p in patches:
@@ -126,7 +131,7 @@ def test_index_returns_html():
             p.stop()
 
 
-def test_index_contains_panels():
+def test_index_contains_panels(client):
     """Index HTML should include key dashboard panels."""
     patches = _patch_all()
     for p in patches:
@@ -149,7 +154,7 @@ def test_index_contains_panels():
 # ------------------------------------------------------------------
 
 
-def test_api_subagents_returns_json():
+def test_api_subagents_returns_json(client):
     with patch("picobot.web.app.read_subagent_registry", return_value=MOCK_SUBAGENTS):
         resp = client.get("/api/subagents")
     assert resp.status_code == 200
@@ -160,7 +165,7 @@ def test_api_subagents_returns_json():
     assert data[1]["status"] == "running"
 
 
-def test_api_cron_returns_json():
+def test_api_cron_returns_json(client):
     with patch("picobot.web.app.read_cron_jobs", return_value=MOCK_CRON_JOBS):
         resp = client.get("/api/cron")
     assert resp.status_code == 200
@@ -170,7 +175,7 @@ def test_api_cron_returns_json():
     assert data[0]["name"] == "heartbeat"
 
 
-def test_api_logs_returns_json():
+def test_api_logs_returns_json(client):
     with patch("picobot.web.app.read_recent_logs", return_value=MOCK_LOGS):
         resp = client.get("/api/logs")
     assert resp.status_code == 200
@@ -180,14 +185,14 @@ def test_api_logs_returns_json():
     assert data[0]["tool_name"] == "read_file"
 
 
-def test_api_logs_accepts_n_param():
+def test_api_logs_accepts_n_param(client):
     with patch("picobot.web.app.read_recent_logs", return_value=[MOCK_LOGS[0]]) as mock_fn:
         resp = client.get("/api/logs?n=1")
     assert resp.status_code == 200
     mock_fn.assert_called_once_with(1)
 
 
-def test_api_kb_returns_json():
+def test_api_kb_returns_json(client):
     with patch("picobot.web.app.read_kb_tree", return_value=MOCK_KB_TREE):
         resp = client.get("/api/kb")
     assert resp.status_code == 200
@@ -199,7 +204,7 @@ def test_api_kb_returns_json():
     assert "self" in topic_names
 
 
-def test_api_status_returns_json():
+def test_api_status_returns_json(client):
     with patch("picobot.web.app.read_daemon_status", return_value=MOCK_STATUS):
         resp = client.get("/api/status")
     assert resp.status_code == 200
@@ -210,7 +215,7 @@ def test_api_status_returns_json():
     assert data["cron_job_count"] == 1
 
 
-def test_api_todo_returns_json():
+def test_api_todo_returns_json(client):
     with patch("picobot.web.app.read_todo", return_value=MOCK_TODO):
         resp = client.get("/api/todo")
     assert resp.status_code == 200
@@ -224,7 +229,7 @@ def test_api_todo_returns_json():
 # ------------------------------------------------------------------
 
 
-def test_partial_subagents_returns_html():
+def test_partial_subagents_returns_html(client):
     with patch("picobot.web.app.read_subagent_registry", return_value=MOCK_SUBAGENTS):
         resp = client.get("/partials/subagents")
     assert resp.status_code == 200
@@ -234,14 +239,14 @@ def test_partial_subagents_returns_html():
     assert "running" in resp.text
 
 
-def test_partial_subagents_empty():
+def test_partial_subagents_empty(client):
     with patch("picobot.web.app.read_subagent_registry", return_value=[]):
         resp = client.get("/partials/subagents")
     assert resp.status_code == 200
     assert "No sub-agents" in resp.text
 
 
-def test_partial_cron_returns_html():
+def test_partial_cron_returns_html(client):
     with patch("picobot.web.app.read_cron_jobs", return_value=MOCK_CRON_JOBS):
         resp = client.get("/partials/cron")
     assert resp.status_code == 200
@@ -249,14 +254,14 @@ def test_partial_cron_returns_html():
     assert "heartbeat" in resp.text
 
 
-def test_partial_cron_empty():
+def test_partial_cron_empty(client):
     with patch("picobot.web.app.read_cron_jobs", return_value=[]):
         resp = client.get("/partials/cron")
     assert resp.status_code == 200
     assert "No cron jobs" in resp.text
 
 
-def test_partial_logs_returns_html():
+def test_partial_logs_returns_html(client):
     with patch("picobot.web.app.read_recent_logs", return_value=MOCK_LOGS):
         resp = client.get("/partials/logs")
     assert resp.status_code == 200
@@ -265,14 +270,14 @@ def test_partial_logs_returns_html():
     assert "exec" in resp.text
 
 
-def test_partial_logs_empty():
+def test_partial_logs_empty(client):
     with patch("picobot.web.app.read_recent_logs", return_value=[]):
         resp = client.get("/partials/logs")
     assert resp.status_code == 200
     assert "No activity logged" in resp.text
 
 
-def test_partial_kb_returns_html():
+def test_partial_kb_returns_html(client):
     with patch("picobot.web.app.read_kb_tree", return_value=MOCK_KB_TREE):
         resp = client.get("/partials/kb")
     assert resp.status_code == 200
@@ -281,14 +286,14 @@ def test_partial_kb_returns_html():
     assert "self/" in resp.text
 
 
-def test_partial_kb_empty():
+def test_partial_kb_empty(client):
     with patch("picobot.web.app.read_kb_tree", return_value=[]):
         resp = client.get("/partials/kb")
     assert resp.status_code == 200
     assert "Knowledge base not initialized" in resp.text
 
 
-def test_partial_todo_returns_html():
+def test_partial_todo_returns_html(client):
     with patch("picobot.web.app.read_todo", return_value=MOCK_TODO):
         resp = client.get("/partials/todo")
     assert resp.status_code == 200
@@ -296,14 +301,14 @@ def test_partial_todo_returns_html():
     assert "first task" in resp.text
 
 
-def test_partial_todo_empty():
+def test_partial_todo_empty(client):
     with patch("picobot.web.app.read_todo", return_value=""):
         resp = client.get("/partials/todo")
     assert resp.status_code == 200
     assert "No TODOs" in resp.text
 
 
-def test_partial_status_returns_html():
+def test_partial_status_returns_html(client):
     with patch("picobot.web.app.read_daemon_status", return_value=MOCK_STATUS):
         resp = client.get("/partials/status")
     assert resp.status_code == 200

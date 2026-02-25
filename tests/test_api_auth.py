@@ -119,7 +119,8 @@ def auth_app(tmp_path):
     _rate_state.clear()
 
     with patch("picobot.api.auth.TOKEN_PATH", token_path):
-        yield TestClient(app)
+        with TestClient(app) as c:
+            yield c
 
 
 def test_auth_valid_token(auth_app):

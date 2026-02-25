@@ -306,29 +306,266 @@ Existing tests: `tests/test_knowledge_embeddings.py`
 
 ---
 
+## 6. Tool Group Registry
+
+The `ToolGroupRegistry` scans `knowledge/tools/` and resolves tool schemas by source type.
+
+### Scanning descriptors
+
+```python
+from picobot.agent.knowledge import KnowledgeBase
+from picobot.agent.tool_groups import ToolGroupRegistry
+
+kb = KnowledgeBase(workspace=Path("/tmp/test-ws"))
+kb.ensure_structure()
+
+registry = ToolGroupRegistry(kb)
+descriptors = registry.scan()
+for d in descriptors:
+    print(f"{d.title}: {d.source}, tools={d.tool_names}")
+```
+
+### Looking up a group
+
+```python
+desc = registry.get("GitHub Integration")  # case-insensitive title match
+desc = registry.get("tools/github.md")     # or by KB path
+```
+
+### Getting summaries (for context builder)
+
+```python
+for s in registry.list_summaries():
+    print(f"{s['title']} ({s['source']}, {s['tool_count']} tools)")
+```
+
+### RRF type boost
+
+Tool group entries in `tools/` get a 1.2x boost in RRF fusion (same as skills), improving their ranking in search results alongside regular KB entries.
+
+Existing tests: `tests/test_tool_groups.py`
+
+---
+
+## 7. MCP-to-Tool-Group Bridge
+
+When MCP servers connect, descriptors are auto-generated and written to `knowledge/tools/` so they appear in unified search.
+
+### Generating a descriptor from MCP tools
+
+```python
+from picobot.agent.mcp_bridge import generate_mcp_descriptor, write_mcp_descriptor
+
+tool_defs = [
+    {"name": "search_repos", "description": "Search GitHub repos.", "inputSchema": {...}},
+    {"name": "create_issue", "description": "Create an issue.", "inputSchema": {...}},
+]
+
+# Generate markdown string
+content = generate_mcp_descriptor("github", tool_defs)
+print(content)  # Full descriptor with frontmatter, ## Tools, parameters
+
+# Write to KB
+path = write_mcp_descriptor("github", tool_defs, kb_base=Path("~/.picobot/workspace/knowledge"))
+# Creates: knowledge/tools/mcp-github.md
+```
+
+### Syncing all descriptors
+
+```python
+from picobot.agent.mcp_bridge import sync_mcp_descriptors
+
+# Pass all currently connected servers
+actions = sync_mcp_descriptors(
+    connected_servers={"github": tool_defs, "slack": slack_defs},
+    kb_base=kb.base,
+)
+# actions = {"github": "created", "slack": "created"}
+
+# If a server disconnects, sync removes its descriptor
+actions = sync_mcp_descriptors(
+    connected_servers={"github": tool_defs},  # slack removed
+    kb_base=kb.base,
+)
+# actions = {"github": "updated", "slack": "removed"}
+```
+
+### Roundtrip test
+
+Generated descriptors are parseable by `parse_tool_group()`:
+
+```python
+from picobot.agent.tool_descriptors import parse_tool_group
+from picobot.agent.mcp_bridge import generate_mcp_descriptor
+
+content = generate_mcp_descriptor("github", tool_defs)
+desc = parse_tool_group(content)
+assert desc.source == "mcp"
+assert desc.server == "github"
+assert "search_repos" in desc.tool_names
+```
+
+Existing tests: `tests/test_mcp_bridge.py`
+
+---
+
+## 8. HyPE Question Generation
+
+HyPE generates hypothetical questions per document at index time, embedding them alongside document vectors for intent-based retrieval.
+
+### Generating questions (mocked)
+
+```python
+from unittest.mock import patch
+from picobot.agent.knowledge_embeddings import generate_hype_questions
+
+def fake_completion(**kwargs):
+    class Choice:
+        message = type("M", (), {"content": "How do I use Python?\nWhat is Python?"})()
+    class Resp:
+        choices = [Choice()]
+    return Resp()
+
+with patch("litellm.completion", side_effect=fake_completion):
+    questions = generate_hype_questions("Python Guide", "A guide to Python.")
+    assert len(questions) == 2
+```
+
+### Building with HyPE enabled
+
+```python
+idx = EmbeddingIndex(cache_path=cache, hype_enabled=True, hype_model="openai/gpt-4o-mini")
+with patch("picobot.agent.knowledge_embeddings.generate_hype_questions", return_value=["Q1?", "Q2?"]):
+    idx.build(entries)
+
+assert idx._hype_vectors is not None
+assert len(idx._hype_doc_ids) == len(entries) * 2  # 2 questions per entry
+```
+
+### Reindexing with HyPE
+
+```bash
+picobot kb reindex --force   # regenerates all HyPE questions
+```
+
+Existing tests: `tests/test_knowledge_embeddings.py` (15 HyPE-specific tests)
+
+---
+
+## 9. RRF Fusion
+
+Three-retriever hybrid search fuses frontmatter, FTS5, and embedding results with Reciprocal Rank Fusion.
+
+```python
+kb = KnowledgeBase(workspace=tmp_path)
+kb.ensure_structure()
+kb.store("domains", "Python Guide", "Python programming.", tags=["python"])
+kb.store("tools", "GitHub Tools", "GitHub integration.", tags=["github"])
+
+# search() runs all three retrievers and fuses with RRF
+result = kb.search("python")
+assert "Python Guide" in result
+```
+
+Type boosts: skills and tools/ entries get 1.2x, journal entries get 0.8x with 30-day recency decay.
+
+Existing tests: `tests/test_fts_search.py`, `tests/test_knowledge.py`
+
+---
+
+## 10. Tool Search (Agent Loop Integration)
+
+The `tool_search` tool lets the agent discover and load tools on demand during conversation.
+
+### Testing the tool directly
+
+```python
+from picobot.agent.knowledge import KnowledgeBase
+from picobot.agent.tool_groups import ToolGroupRegistry
+from picobot.agent.tools.registry import ToolRegistry
+from picobot.agent.tools.tool_search import ToolSearchTool
+
+kb = KnowledgeBase(workspace=tmp_path)
+kb.ensure_structure()
+# ... create tool descriptors in knowledge/tools/ ...
+
+tg_registry = ToolGroupRegistry(kb)
+tool_registry = ToolRegistry()
+tool = ToolSearchTool(tg_registry, tool_registry)
+
+result = await tool.execute(query="github")
+assert "GitHub" in result
+assert "source: mcp" in result
+```
+
+### Verifying it's registered in the agent loop
+
+```python
+from unittest.mock import MagicMock
+from picobot.agent.loop import AgentLoop
+
+provider = MagicMock()
+provider.get_default_model.return_value = "test-model"
+loop = AgentLoop(provider=provider, workspace=tmp_path)
+assert "tool_search" in loop.tools
+```
+
+Existing tests: `tests/test_tool_search.py`
+
+---
+
+## 11. Context Builder Integration
+
+The system prompt includes a summary of available tool groups, guiding the agent to use `tool_search`.
+
+```python
+from picobot.agent.context import ContextBuilder
+
+builder = ContextBuilder(workspace_with_tool_descriptors)
+prompt = builder.build_system_prompt()
+assert "Available Tool Groups" in prompt
+assert "tool_search" in prompt
+```
+
+Existing tests: `tests/test_context_tool_groups.py`
+
+---
+
+## 12. Sub-Agent Tool Search
+
+Sub-agents get their own `tool_search` with a local `ToolRegistry` — tools loaded by a sub-agent don't appear in the parent's tool set.
+
+```python
+from picobot.agent.tools.tool_search import ToolSearchTool
+
+# Sub-agent creates its own isolated instances
+sub_tools = ToolRegistry()
+sub_kb = KnowledgeBase(workspace=workspace)
+sub_tg = ToolGroupRegistry(sub_kb)
+sub_tools.register(ToolSearchTool(sub_tg, sub_tools))
+
+# tool_search available at all depths (unlike spawn which is restricted)
+assert sub_tools.has("tool_search")
+```
+
+Existing tests: `tests/test_subagent_tool_search.py`
+
+---
+
 ## Running the full test suite
 
 ```bash
 uv pip install -e ".[dev]"       # install with dev deps
-pytest tests/ -v                  # all 565 tests
+pytest tests/ -v                  # all 655 tests
 pytest tests/test_plugins.py -v   # just plugin discovery
 pytest tests/test_mcp_client.py -v  # just MCP client
 pytest tests/test_fts_search.py -v  # just FTS5
 pytest tests/test_tool_descriptors.py -v  # just descriptors
-pytest tests/test_knowledge_embeddings.py -v  # just embeddings
+pytest tests/test_knowledge_embeddings.py -v  # just embeddings + HyPE
+pytest tests/test_tool_groups.py -v  # just tool group registry
+pytest tests/test_mcp_bridge.py -v   # just MCP-to-TG bridge
+pytest tests/test_tool_search.py -v  # just tool search
+pytest tests/test_context_tool_groups.py -v  # just context builder
+pytest tests/test_subagent_tool_search.py -v  # just sub-agent filtering
 ruff check picobot/ tests/        # lint
 ```
-
----
-
-## What's not yet testable (Wave 2+)
-
-These depend on integration tasks not yet implemented:
-
-| Component | Task | Blocked on |
-|-----------|------|------------|
-| `tool_search` tool in agent loop | T7 | T4 (RRF fusion), T6 (tool group indexing) |
-| MCP-to-descriptor auto-generation | T11 | T10 + T5 (done, needs bridge) |
-| Plugin-to-descriptor auto-generation | T12 extension | T5 (done, needs bridge) |
-| HyPE question generation | T3 | T2 (done, needs LLM wiring) |
-| Sub-agent tool inheritance | T9 | T7 |
