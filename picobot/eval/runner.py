@@ -22,6 +22,7 @@ from picobot.eval.schema import (
     EvalResult,
     EvalSuiteResult,
     EvalTask,
+    EvalTaskRunSet,
 )
 
 logger = logging.getLogger(__name__)
@@ -191,19 +192,36 @@ class EvalRunner:
             return EvalSuiteResult()
 
         all_results = []
+        run_sets = []
+
         for task in tasks:
+            task_results = []
             for run_idx in range(runs):
                 logger.info("Task %s run %d/%d", task.id, run_idx + 1, runs)
                 result = await self._run_single_task(task)
+                task_results.append(result)
                 all_results.append(result)
+
+            if runs > 1:
+                run_set = EvalTaskRunSet(
+                    task_id=task.id,
+                    runs=task_results,
+                    pass_at_k=any(r.passed for r in task_results),
+                    pass_all_k=all(r.passed for r in task_results),
+                    mean_tokens=sum(r.total_tokens for r in task_results) / len(task_results),
+                    mean_cost=sum(r.cost_usd for r in task_results) / len(task_results),
+                    mean_time=sum(r.elapsed_seconds for r in task_results) / len(task_results),
+                )
+                run_sets.append(run_set)
 
         run_id = str(uuid.uuid4())[:8]
         suite = EvalSuiteResult(
             results=all_results,
+            run_sets=run_sets,
             run_id=run_id,
             timestamp=datetime.now(timezone.utc).isoformat(),
             model=self.config.agents.defaults.model,
-            summary=self._aggregate(all_results),
+            summary=self._aggregate(all_results, run_sets),
         )
 
         if self.output_path:
@@ -213,7 +231,7 @@ class EvalRunner:
         return suite
 
     @staticmethod
-    def _aggregate(results: list[EvalResult]) -> dict:
+    def _aggregate(results: list[EvalResult], run_sets: list[EvalTaskRunSet] | None = None) -> dict:
         """Compute summary stats from results."""
         if not results:
             return {}
@@ -230,7 +248,7 @@ class EvalRunner:
             if r.passed:
                 levels[level_str]["passed"] += 1
 
-        return {
+        summary = {
             "total_tasks": total,
             "passed": passed,
             "failed": total - passed,
@@ -243,3 +261,13 @@ class EvalRunner:
                 for k, v in sorted(levels.items())
             },
         }
+
+        if run_sets:
+            summary["k_run_stats"] = {
+                "total_tasks": len(run_sets),
+                "pass_at_k": sum(1 for rs in run_sets if rs.pass_at_k),
+                "pass_all_k": sum(1 for rs in run_sets if rs.pass_all_k),
+                "pass_at_k_rate": round(sum(1 for rs in run_sets if rs.pass_at_k) / len(run_sets), 3),
+            }
+
+        return summary
