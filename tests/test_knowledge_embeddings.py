@@ -6,7 +6,7 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 import pytest
 
-from picobot.agent.knowledge_embeddings import EmbeddingIndex
+from picobot.agent.knowledge_embeddings import EmbeddingIndex, generate_hype_questions
 
 
 def _mock_embed(texts, **kwargs):
@@ -58,7 +58,8 @@ def test_build_and_search(tmp_path, mock_nomic, sample_entries):
     idx = EmbeddingIndex(cache_path=cache)
     idx.build(sample_entries)
 
-    results = idx.search("Python programming")
+    # Use text matching an entry's embedding input (deterministic mock → same vector → high cosine)
+    results = idx.search("Python Guide. Tags: python. A guide to Python programming.")
     assert len(results) > 0
     assert all(isinstance(r, tuple) and len(r) == 2 for r in results)
     for doc_id, score in results:
@@ -168,3 +169,288 @@ def test_nomic_unavailable_raises():
         idx = EmbeddingIndex(cache_path=Path("/tmp/test.npz"))
         with pytest.raises(RuntimeError, match="nomic"):
             idx._embed_texts(["test"])
+
+
+# ---------------------------------------------------------------------------
+# HyPE question generation tests
+# ---------------------------------------------------------------------------
+
+
+def _fake_litellm_completion(**kwargs):
+    """Mock litellm.completion() returning canned questions."""
+    class Choice:
+        def __init__(self):
+            self.message = type("Msg", (), {"content": (
+                "How do I get started with Python?\n"
+                "What are the best Python libraries?\n"
+                "Where can I find Python tutorials?\n"
+                "Should I use Python for web development?\n"
+                "What is Python used for?"
+            )})()
+    class Response:
+        def __init__(self):
+            self.choices = [Choice()]
+    return Response()
+
+
+def test_generate_hype_questions():
+    """generate_hype_questions returns a list of question strings."""
+    with patch("litellm.completion", side_effect=_fake_litellm_completion):
+        questions = generate_hype_questions("Python Guide", "A guide to Python programming.")
+        assert len(questions) == 5
+        assert all(isinstance(q, str) for q in questions)
+        assert all("?" in q for q in questions)
+
+
+def test_generate_hype_questions_respects_model():
+    """Model parameter is passed through to litellm."""
+    with patch("litellm.completion", side_effect=_fake_litellm_completion) as mock_comp:
+        generate_hype_questions("Test", "Body", model="anthropic/claude-haiku-4-5")
+        assert mock_comp.call_args[1]["model"] == "anthropic/claude-haiku-4-5"
+
+
+def test_build_with_hype(tmp_path, mock_nomic, sample_entries):
+    """build() with hype=True generates and embeds HyPE questions."""
+    cache = tmp_path / "embeddings.npz"
+    idx = EmbeddingIndex(cache_path=cache, hype_enabled=True)
+
+    with patch("picobot.agent.knowledge_embeddings.generate_hype_questions", return_value=[
+        "How do I use this?",
+        "What is this about?",
+        "When should I reference this?",
+    ]):
+        idx.build(sample_entries)
+
+    # Should have doc vectors
+    assert idx._vectors is not None
+    assert len(idx._doc_ids) == 3
+
+    # Should have HyPE vectors (3 questions * 3 entries = 9)
+    assert idx._hype_vectors is not None
+    assert len(idx._hype_doc_ids) == 9
+    assert len(idx._hype_questions) == 9
+
+
+def test_build_without_hype(tmp_path, mock_nomic, sample_entries):
+    """build() without hype generates no HyPE vectors."""
+    cache = tmp_path / "embeddings.npz"
+    idx = EmbeddingIndex(cache_path=cache, hype_enabled=False)
+    idx.build(sample_entries)
+
+    assert idx._hype_vectors is None
+    assert len(idx._hype_doc_ids) == 0
+
+
+def test_hype_disabled_no_llm_calls(tmp_path, mock_nomic, sample_entries):
+    """When hype_enabled=False, no LLM calls are made."""
+    cache = tmp_path / "embeddings.npz"
+    idx = EmbeddingIndex(cache_path=cache, hype_enabled=False)
+
+    with patch("picobot.agent.knowledge_embeddings.generate_hype_questions") as mock_gen:
+        idx.build(sample_entries)
+        mock_gen.assert_not_called()
+
+
+def test_hype_vectors_in_search(tmp_path, mock_nomic, sample_entries):
+    """Search should find docs via HyPE vector matches."""
+    cache = tmp_path / "embeddings.npz"
+    idx = EmbeddingIndex(cache_path=cache, hype_enabled=True)
+
+    with patch("picobot.agent.knowledge_embeddings.generate_hype_questions", return_value=[
+        "How do I use this?",
+        "What is this about?",
+    ]):
+        idx.build(sample_entries)
+
+    results = idx.search("How do I use this?")
+    assert len(results) > 0
+    # All results should be valid doc_ids
+    result_doc_ids = [doc_id for doc_id, _ in results]
+    for doc_id in result_doc_ids:
+        assert doc_id in [e["doc_id"] for e in sample_entries]
+
+
+def test_hype_cache_persistence(tmp_path, mock_nomic, sample_entries):
+    """HyPE data should survive save/load roundtrip."""
+    cache = tmp_path / "embeddings.npz"
+    idx1 = EmbeddingIndex(cache_path=cache, hype_enabled=True)
+
+    with patch("picobot.agent.knowledge_embeddings.generate_hype_questions", return_value=[
+        "Question A?",
+        "Question B?",
+    ]):
+        idx1.build(sample_entries)
+
+    # Load into fresh instance
+    idx2 = EmbeddingIndex(cache_path=cache)
+    assert idx2.load() is True
+    assert idx2._hype_vectors is not None
+    assert len(idx2._hype_doc_ids) == 6  # 2 questions * 3 entries
+    assert len(idx2._hype_questions) == 6
+    assert "Question A?" in idx2._hype_questions
+    assert "Question B?" in idx2._hype_questions
+
+
+def test_hype_cache_persistence_no_hype(tmp_path, mock_nomic, sample_entries):
+    """Loading a cache without HyPE data should work cleanly."""
+    cache = tmp_path / "embeddings.npz"
+    idx1 = EmbeddingIndex(cache_path=cache, hype_enabled=False)
+    idx1.build(sample_entries)
+
+    idx2 = EmbeddingIndex(cache_path=cache)
+    assert idx2.load() is True
+    assert idx2._hype_vectors is None
+    assert idx2._hype_doc_ids == []
+
+
+def test_add_hype_vectors_direct(tmp_path, mock_nomic, sample_entries):
+    """add_hype_vectors() adds question vectors for a doc."""
+    cache = tmp_path / "embeddings.npz"
+    idx = EmbeddingIndex(cache_path=cache)
+    idx.build(sample_entries)
+
+    idx.add_hype_vectors("domains/python-guide.md", ["Q1?", "Q2?", "Q3?"])
+    assert len(idx._hype_doc_ids) == 3
+    assert all(d == "domains/python-guide.md" for d in idx._hype_doc_ids)
+    assert idx._hype_vectors.shape == (3, 768)
+
+
+def test_add_hype_vectors_replaces_existing(tmp_path, mock_nomic, sample_entries):
+    """Calling add_hype_vectors twice for same doc replaces old vectors."""
+    cache = tmp_path / "embeddings.npz"
+    idx = EmbeddingIndex(cache_path=cache)
+    idx.build(sample_entries)
+
+    idx.add_hype_vectors("domains/python-guide.md", ["Q1?", "Q2?"])
+    assert len(idx._hype_doc_ids) == 2
+
+    idx.add_hype_vectors("domains/python-guide.md", ["Q3?", "Q4?", "Q5?"])
+    assert len(idx._hype_doc_ids) == 3  # replaced, not appended
+    assert "Q3?" in idx._hype_questions
+
+
+def test_add_hype_vectors_empty(tmp_path, mock_nomic, sample_entries):
+    """add_hype_vectors with empty list is a no-op."""
+    cache = tmp_path / "embeddings.npz"
+    idx = EmbeddingIndex(cache_path=cache)
+    idx.build(sample_entries)
+
+    idx.add_hype_vectors("domains/python-guide.md", [])
+    assert idx._hype_vectors is None
+
+
+def test_update_with_hype(tmp_path, mock_nomic, sample_entries):
+    """update() regenerates HyPE for changed entries when hype is enabled."""
+    cache = tmp_path / "embeddings.npz"
+    idx = EmbeddingIndex(cache_path=cache, hype_enabled=True)
+
+    with patch("picobot.agent.knowledge_embeddings.generate_hype_questions", return_value=["Q1?"]):
+        idx.build(sample_entries)
+
+    changed = [{
+        "doc_id": "domains/python-guide.md",
+        "title": "Python Guide",
+        "tags": ["python"],
+        "body": "Completely new content about Python.",
+    }]
+
+    with patch("picobot.agent.knowledge_embeddings.generate_hype_questions", return_value=["New Q1?", "New Q2?"]):
+        idx.update(changed)
+
+    # HyPE should have been updated for the changed entry
+    python_hype = [q for d, q in zip(idx._hype_doc_ids, idx._hype_questions) if d == "domains/python-guide.md"]
+    assert "New Q1?" in python_hype
+    assert "New Q2?" in python_hype
+
+
+def test_hype_generation_failure_skips(tmp_path, mock_nomic, sample_entries):
+    """If HyPE generation fails for one entry, others still get processed."""
+    cache = tmp_path / "embeddings.npz"
+    idx = EmbeddingIndex(cache_path=cache, hype_enabled=True)
+
+    call_count = [0]
+    def sometimes_fail(title, body, model=None):
+        call_count[0] += 1
+        if call_count[0] == 2:
+            raise RuntimeError("LLM failed")
+        return ["Generated question?"]
+
+    with patch("picobot.agent.knowledge_embeddings.generate_hype_questions", side_effect=sometimes_fail):
+        idx.build(sample_entries)
+
+    # 2 of 3 entries should have HyPE (one failed)
+    assert len(set(idx._hype_doc_ids)) == 2
+
+
+def test_search_merges_doc_and_hype_scores(tmp_path, mock_nomic, sample_entries):
+    """Search takes max score across doc and HyPE vectors per doc_id."""
+    cache = tmp_path / "embeddings.npz"
+    idx = EmbeddingIndex(cache_path=cache)
+    idx.build(sample_entries)
+
+    # Manually add HyPE vectors
+    idx.add_hype_vectors("domains/python-guide.md", ["Python programming question?"])
+
+    results = idx.search("test query")
+    # Should have results and no duplicate doc_ids
+    doc_ids = [d for d, _ in results]
+    assert len(doc_ids) == len(set(doc_ids))
+
+
+# ---------------------------------------------------------------------------
+# Reindex tests (KnowledgeBase level)
+# ---------------------------------------------------------------------------
+
+
+def test_kb_reindex(tmp_path):
+    """KnowledgeBase.reindex() rebuilds all indexes."""
+    from picobot.agent.knowledge import KnowledgeBase
+
+    kb = KnowledgeBase(workspace=tmp_path, data_dir=tmp_path)
+    kb.ensure_structure()
+
+    kb.store("user", "Prefers dark mode", "User always uses dark mode in editors.", tags=["preference"])
+    kb.store("domains", "Python guide", "Python is a programming language.", tags=["python"])
+
+    result = kb.reindex()
+    assert "FTS5 index rebuilt" in result
+    assert "Embedding index rebuilt" in result
+    assert "2 entries" in result
+
+
+def test_kb_reindex_force(tmp_path):
+    """reindex(force=True) clears cache and regenerates HyPE."""
+    from picobot.agent.knowledge import KnowledgeBase
+
+    kb = KnowledgeBase(workspace=tmp_path, data_dir=tmp_path, hype_enabled=True)
+    kb.ensure_structure()
+
+    kb.store("user", "Dark mode pref", "User likes dark mode.", tags=["preference"])
+
+    with patch("picobot.agent.knowledge_embeddings.generate_hype_questions", return_value=["Q1?"]):
+        result = kb.reindex(force=True)
+
+    assert "FTS5 index rebuilt" in result
+    assert "Embedding index rebuilt" in result
+    assert "HyPE questions generated" in result
+
+
+def test_kb_reindex_empty(tmp_path):
+    """reindex() on empty KB reports no entries."""
+    from picobot.agent.knowledge import KnowledgeBase
+
+    kb = KnowledgeBase(workspace=tmp_path, data_dir=tmp_path)
+    kb.ensure_structure()
+
+    result = kb.reindex()
+    assert "FTS5 index rebuilt (0 entries)" in result
+    assert "No entries found to embed" in result
+
+
+def test_kb_reindex_not_initialized(tmp_path):
+    """reindex() returns error if KB not initialized."""
+    from picobot.agent.knowledge import KnowledgeBase
+
+    kb = KnowledgeBase(workspace=tmp_path, data_dir=tmp_path)
+    result = kb.reindex()
+    assert "Error" in result

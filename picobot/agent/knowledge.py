@@ -25,7 +25,8 @@ class KnowledgeBase:
     DEFAULT_TOPICS = ["self", "user", "projects", "domains", "journal", "tools"]
 
     def __init__(self, base_path: Path | None = None, workspace: Path | None = None,
-                 data_dir: Path | None = None, inference_mode: str = "local"):
+                 data_dir: Path | None = None, inference_mode: str = "local",
+                 hype_enabled: bool = False, hype_model: str | None = None):
         if base_path:
             self.base = Path(base_path)
         elif workspace:
@@ -37,6 +38,8 @@ class KnowledgeBase:
         self._embedding_index = EmbeddingIndex(
             cache_path=cache_dir / "embeddings.npz",
             inference_mode=inference_mode,
+            hype_enabled=hype_enabled,
+            hype_model=hype_model,
         )
         self._indexes_ready = False
 
@@ -308,6 +311,57 @@ class KnowledgeBase:
         self._invalidate_fts()
         self._indexes_ready = False
         self._embedding_index._vectors = None
+        return "\n".join(lines)
+
+    def reindex(self, force: bool = False) -> str:
+        """Rebuild all search indexes (FTS5 + embeddings + HyPE) from scratch.
+
+        Args:
+            force: If True, delete cached embeddings and regenerate everything
+                   including HyPE questions. If False, only rebuild what's stale.
+        Returns:
+            Human-readable status message.
+        """
+        if not self.base.exists():
+            return "Error: knowledge base not initialized. Run `picobot init` first."
+
+        lines = []
+
+        # 1. Rebuild FTS
+        self._invalidate_fts()
+        self._build_fts_index()
+        entry_count = len(self._iter_entries())
+        lines.append(f"FTS5 index rebuilt ({entry_count} entries)")
+
+        # 2. Rebuild embeddings (+ HyPE if enabled)
+        if force and self._embedding_index.cache_path.exists():
+            self._embedding_index.cache_path.unlink()
+            lines.append("Cleared embedding cache")
+
+        entries = self._collect_entries_for_embedding()
+        if entries:
+            self._embedding_index._vectors = None
+            self._embedding_index._doc_ids = []
+            self._embedding_index._content_hashes = []
+            self._embedding_index._hype_vectors = None
+            self._embedding_index._hype_doc_ids = []
+            self._embedding_index._hype_questions = []
+            self._embedding_index._hype_content_hashes = {}
+
+            hype_override = True if force else None  # force=True means re-HyPE everything
+            self._embedding_index.build(entries, hype=hype_override)
+            lines.append(f"Embedding index rebuilt ({len(entries)} entries)")
+
+            hype_count = len(self._embedding_index._hype_doc_ids)
+            if hype_count > 0:
+                unique_docs = len(set(self._embedding_index._hype_doc_ids))
+                lines.append(f"HyPE questions generated ({hype_count} questions for {unique_docs} docs)")
+            elif self._embedding_index.hype_enabled:
+                lines.append("HyPE enabled but no questions generated (check LLM config)")
+        else:
+            lines.append("No entries found to embed")
+
+        self._indexes_ready = True
         return "\n".join(lines)
 
     def update_gitignore(self) -> None:

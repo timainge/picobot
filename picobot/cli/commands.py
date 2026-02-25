@@ -1344,6 +1344,32 @@ def kb_sync(
     console.print(result)
 
 
+@kb_app.command("reindex")
+def kb_reindex(
+    force: bool = typer.Option(False, "--force", "-f", help="Force full rebuild including HyPE regeneration"),
+):
+    """Rebuild KB search indexes (FTS5 + embeddings + HyPE questions)."""
+    from picobot.agent.knowledge import KnowledgeBase
+    from picobot.config.loader import load_config
+
+    config = load_config()
+    workspace = config.workspace_path
+    emb = config.knowledge.embeddings
+    data_dir = Path("~/.picobot/data").expanduser()
+
+    kb = KnowledgeBase(
+        workspace=workspace,
+        data_dir=data_dir,
+        inference_mode=emb.inference_mode,
+        hype_enabled=emb.hype,
+        hype_model=config.agents.defaults.model,
+    )
+
+    console.print("[dim]Rebuilding indexes...[/dim]")
+    result = kb.reindex(force=force)
+    console.print(result)
+
+
 @eval_app.command("list")
 def eval_list(
     level: int = typer.Option(None, "--level", "-l", help="Filter by difficulty level"),
