@@ -19,7 +19,7 @@ class KnowledgeBase:
     Two-phase search: frontmatter tags/title first, full-text fallback.
     """
 
-    DEFAULT_TOPICS = ["self", "user", "projects", "domains", "journal"]
+    DEFAULT_TOPICS = ["self", "user", "projects", "domains", "journal", "tools"]
 
     def __init__(self, base_path: Path | None = None, workspace: Path | None = None):
         if base_path:
@@ -97,6 +97,7 @@ class KnowledgeBase:
         file_path.write_text(body, encoding="utf-8")
         self._invalidate_fts()
         rel_path = file_path.relative_to(self.base)
+        self._invalidate_fts()
         return f"Stored: {rel_path}"
 
     def search(self, query: str, topic: str | None = None) -> str:
@@ -108,7 +109,7 @@ class KnowledgeBase:
         results = self._search_frontmatter(query, topic)
 
         if len(results) < 3:
-            fulltext = self._search_fulltext(query, topic)
+            fulltext = self._search_fts(query, topic)
             # Merge, avoiding duplicates
             seen = {r["path"] for r in results}
             for r in fulltext:
@@ -177,6 +178,7 @@ class KnowledgeBase:
             "projects": {"access": "shared"},
             "domains": {"access": "shared"},
             "journal": {"access": "private"},
+            "tools": {"access": "shared"},
         }
     }
 
@@ -214,6 +216,7 @@ class KnowledgeBase:
             now = datetime.now().isoformat(timespec="seconds")
             self._git("commit", "-m", f"kb sync {now}")
             lines.append("Committed local changes")
+            self._invalidate_fts()
         else:
             lines.append("No local changes to commit")
 
@@ -276,6 +279,8 @@ class KnowledgeBase:
                 self._git("merge", "--abort")
                 lines.append("Warning: merge conflicts could not be resolved automatically")
                 return "\n".join(lines)
+
+        self._invalidate_fts()
 
         # Push
         push_ok = self._git("push", "origin", branch)
@@ -479,60 +484,71 @@ class KnowledgeBase:
         return results
 
     def _build_fts_index(self) -> None:
-        """Build an in-memory FTS5 index from all KB entries."""
-        db = sqlite3.connect(":memory:")
-        db.execute(
-            "CREATE VIRTUAL TABLE kb_fts USING fts5(doc_id, title, tags, body, tokenize='porter')"
+        """Build in-memory SQLite FTS5 index over all KB entries."""
+        conn = sqlite3.connect(":memory:")
+        conn.execute(
+            "CREATE VIRTUAL TABLE kb_fts USING fts5(doc_id UNINDEXED, title, tags, body, tokenize='porter')"
         )
         for entry_path in self._iter_entries():
             content = entry_path.read_text(encoding="utf-8")
             fm, body = self._parse_frontmatter(content)
-            rel_path = entry_path.relative_to(self.base)
+            doc_id = str(entry_path.relative_to(self.base))
             title = fm.get("title", entry_path.stem)
-            tags_csv = ", ".join(fm.get("tags", []))
-            db.execute(
+            tags = ",".join(fm.get("tags", []))
+            conn.execute(
                 "INSERT INTO kb_fts(doc_id, title, tags, body) VALUES (?, ?, ?, ?)",
-                (str(rel_path), title, tags_csv, body),
+                (doc_id, title, tags, body),
             )
-        db.commit()
-        self._fts_db = db
+        conn.commit()
+        self._fts_db = conn
 
     def _invalidate_fts(self) -> None:
-        """Invalidate the FTS index so it will be rebuilt on next search."""
+        """Invalidate the FTS index so it is rebuilt on next search."""
         self._fts_db = None
 
-    def _search_fulltext(self, query: str, topic: str | None = None) -> list[dict]:
+    def _search_fts(self, query: str, topic: str | None = None) -> list[dict]:
         """Phase 2: FTS5 full-text search with BM25 ranking and Porter stemming."""
-        terms = self._query_terms(query)
-        if not terms:
-            return []
-
         if self._fts_db is None:
             self._build_fts_index()
 
-        fts_query = " ".join(terms)
-        try:
-            rows = self._fts_db.execute(
-                "SELECT doc_id, title, tags, rank FROM kb_fts WHERE kb_fts MATCH ? ORDER BY rank LIMIT 20",
-                (fts_query,),
-            ).fetchall()
-        except Exception:
+        # Sanitize query: strip FTS5 special characters
+        safe_query = re.sub(r"[^\w\s]", " ", query).strip()
+        terms = safe_query.split()
+        if not terms:
             return []
 
-        results = []
-        for doc_id, title, tags_str, rank in rows:
-            if topic and not doc_id.startswith(topic + "/"):
-                continue
-            tags = [t.strip() for t in tags_str.split(",") if t.strip()] if tags_str else []
-            results.append({
-                "path": doc_id,
-                "title": title,
-                "tags": tags,
-                "score": -rank if rank else 0.0,
-                "snippet": "",
-            })
+        fts_query = " ".join(terms)
 
-        return results
+        try:
+            if topic:
+                cursor = self._fts_db.execute(
+                    "SELECT doc_id, title, tags, snippet(kb_fts, 3, '', '', '...', 20), rank "
+                    "FROM kb_fts WHERE kb_fts MATCH ? AND doc_id LIKE ? "
+                    "ORDER BY rank",
+                    (fts_query, f"{topic}/%"),
+                )
+            else:
+                cursor = self._fts_db.execute(
+                    "SELECT doc_id, title, tags, snippet(kb_fts, 3, '', '', '...', 20), rank "
+                    "FROM kb_fts WHERE kb_fts MATCH ? "
+                    "ORDER BY rank",
+                    (fts_query,),
+                )
+
+            results = []
+            for row in cursor:
+                doc_id, title, tags_str, snippet, rank = row
+                tags = [t for t in tags_str.split(",") if t] if tags_str else []
+                results.append({
+                    "path": doc_id,
+                    "title": title,
+                    "tags": tags,
+                    "score": -rank,  # rank is negative BM25; flip so higher = better
+                    "snippet": snippet or "",
+                })
+            return results
+        except sqlite3.OperationalError:
+            return []
 
     def _find_duplicates(self, topic: str, title: str, content: str) -> list[dict]:
         """Check for duplicate entries by title and content similarity."""
@@ -629,6 +645,7 @@ Your structured memory. Use the `kb` tool to search, read, and store knowledge.
             "projects": "Project-specific knowledge: architectures, key decisions, file structures, and conventions.",
             "domains": "Domain expertise: technical references, patterns, best practices, and learned techniques.",
             "journal": "Raw temporal observations, unprocessed notes, things to revisit. The capture layer — write here first, promote later.",
+            "tools": "Tool group descriptors for discoverable tools: MCP servers, entry-point plugins, optional built-in tools. Indexed alongside KB entries for unified search.",
         }
         desc = descriptions.get(topic, f"Knowledge entries for the {topic} topic.")
 

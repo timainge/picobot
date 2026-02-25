@@ -795,6 +795,88 @@ def dashboard():
 
 
 # ============================================================================
+# API Server
+# ============================================================================
+
+
+@app.command()
+def serve(
+    host: str = typer.Option("127.0.0.1", "--host", "-h", help="Bind address"),
+    port: int = typer.Option(7700, "--port", "-p", help="Bind port"),
+    no_auth: bool = typer.Option(False, "--no-auth", help="Disable auth (development only)"),
+):
+    """Start the universal API server."""
+    import uvicorn
+
+    from picobot.agent.knowledge import KnowledgeBase
+    from picobot.agent.loop import AgentLoop
+    from picobot.api.app import create_api_app
+    from picobot.api.auth import load_or_create_token
+    from picobot.api.events import EventBus
+    from picobot.config.loader import load_config
+    from picobot.session.manager import SessionManager
+
+    config = load_config()
+    provider = _make_provider(config)
+    cron_service = _make_cron_service()
+
+    session_mgr = SessionManager(
+        config.workspace_path,
+        max_history_messages=config.agents.defaults.max_history_messages,
+    )
+
+    agent_loop = AgentLoop(
+        provider=provider,
+        workspace=config.workspace_path,
+        max_tokens=config.agents.defaults.max_tokens,
+        brave_api_key=config.tools.web.search.api_key or None,
+        firecrawl_api_key=config.tools.web.firecrawl.api_key or None,
+        exec_config=config.tools.exec,
+        restrict_to_workspace=config.tools.restrict_to_workspace,
+        allow_paths=config.tools.allow_paths,
+        block_paths=config.tools.block_paths,
+        cron_service=cron_service,
+        session_manager=session_mgr,
+        token_budget=config.agents.defaults.token_budget,
+        max_history_messages=config.agents.defaults.max_history_messages,
+    )
+
+    kb = KnowledgeBase(workspace=config.workspace_path)
+    event_bus = EventBus()
+
+    # Wire cron jobs through the agent loop
+    async def _on_cron_job(job):
+        await event_bus.publish("cron", {"id": job.id, "name": job.name, "status": "triggered"})
+        result = await agent_loop.process_direct(job.payload.message, f"cron:{job.id}")
+        await event_bus.publish("cron", {"id": job.id, "name": job.name, "status": "completed"})
+        return result
+
+    cron_service.on_job = _on_cron_job
+
+    app = create_api_app(
+        agent_loop=agent_loop,
+        session_manager=session_mgr,
+        cron_service=cron_service,
+        kb=kb,
+        event_bus=event_bus,
+        config=config,
+        no_auth=no_auth,
+    )
+
+    token = load_or_create_token()
+    console.print(f"[green]picobot API server[/green]")
+    console.print(f"  Listening: http://{host}:{port}")
+    console.print(f"  API docs:  http://{host}:{port}/docs")
+    if not no_auth:
+        console.print(f"  API token: {token}")
+    else:
+        console.print("  [yellow]Auth disabled (--no-auth)[/yellow]")
+    console.print()
+
+    uvicorn.run(app, host=host, port=port, log_level="info")
+
+
+# ============================================================================
 # Cron Commands
 # ============================================================================
 
@@ -913,8 +995,8 @@ def _read_daemon_pid() -> int | None:
         return None
 
 
-async def _daemon_main(shutdown_event: asyncio.Event) -> None:
-    """Main daemon loop: run cron service until shutdown."""
+async def _daemon_main(shutdown_event: asyncio.Event, serve_opts: dict | None = None) -> None:
+    """Main daemon loop: run cron service (and optionally API server) until shutdown."""
     logger = logging.getLogger("picobot.daemon")
     logger.info("Daemon starting")
 
@@ -922,25 +1004,105 @@ async def _daemon_main(shutdown_event: asyncio.Event) -> None:
 
     cron_service = CronService()
 
-    # Wire a no-op job handler (daemon runs cron timers, not the agent loop)
-    async def _on_cron_job(job):
-        logger.info(f"Cron job '{job.name}' fired (daemon mode — no agent loop)")
-        return None
+    if serve_opts:
+        # Full agent loop + API server mode
+        import uvicorn
 
-    cron_service.on_job = _on_cron_job
-    await cron_service.start()
-    logger.info(f"Cron service started with {len(cron_service.list_jobs())} enabled job(s)")
+        from picobot.agent.knowledge import KnowledgeBase
+        from picobot.agent.loop import AgentLoop
+        from picobot.api.app import create_api_app
+        from picobot.api.auth import load_or_create_token
+        from picobot.api.events import EventBus
+        from picobot.config.loader import load_config
+        from picobot.session.manager import SessionManager
 
-    try:
-        await shutdown_event.wait()
-    finally:
-        cron_service.stop()
-        logger.info("Cron service stopped")
-        logger.info("Daemon shutdown complete")
+        config = load_config()
+        provider = _make_provider(config)
+
+        session_mgr = SessionManager(
+            config.workspace_path,
+            max_history_messages=config.agents.defaults.max_history_messages,
+        )
+        agent_loop = AgentLoop(
+            provider=provider,
+            workspace=config.workspace_path,
+            max_tokens=config.agents.defaults.max_tokens,
+            brave_api_key=config.tools.web.search.api_key or None,
+            firecrawl_api_key=config.tools.web.firecrawl.api_key or None,
+            exec_config=config.tools.exec,
+            restrict_to_workspace=config.tools.restrict_to_workspace,
+            allow_paths=config.tools.allow_paths,
+            block_paths=config.tools.block_paths,
+            cron_service=cron_service,
+            session_manager=session_mgr,
+            token_budget=config.agents.defaults.token_budget,
+            max_history_messages=config.agents.defaults.max_history_messages,
+        )
+        kb = KnowledgeBase(workspace=config.workspace_path)
+        event_bus = EventBus()
+
+        async def _on_cron_job(job):
+            await event_bus.publish("cron", {"id": job.id, "name": job.name, "status": "triggered"})
+            result = await agent_loop.process_direct(job.payload.message, f"cron:{job.id}")
+            await event_bus.publish("cron", {"id": job.id, "name": job.name, "status": "completed"})
+            return result
+
+        cron_service.on_job = _on_cron_job
+        await cron_service.start()
+        logger.info(f"Cron service started with {len(cron_service.list_jobs())} enabled job(s)")
+
+        api_app = create_api_app(
+            agent_loop=agent_loop,
+            session_manager=session_mgr,
+            cron_service=cron_service,
+            kb=kb,
+            event_bus=event_bus,
+            config=config,
+        )
+
+        token = load_or_create_token()
+        host = serve_opts.get("host", "127.0.0.1")
+        port = serve_opts.get("port", 7700)
+        logger.info(f"API server starting on {host}:{port}")
+        logger.info(f"API token: {token}")
+
+        uv_config = uvicorn.Config(api_app, host=host, port=port, log_level="info")
+        server = uvicorn.Server(uv_config)
+
+        try:
+            await asyncio.gather(
+                server.serve(),
+                shutdown_event.wait(),
+            )
+        finally:
+            server.should_exit = True
+            cron_service.stop()
+            logger.info("API server and cron service stopped")
+    else:
+        # Cron-only mode (no agent loop)
+        async def _on_cron_job(job):
+            logger.info(f"Cron job '{job.name}' fired (daemon mode — no agent loop)")
+            return None
+
+        cron_service.on_job = _on_cron_job
+        await cron_service.start()
+        logger.info(f"Cron service started with {len(cron_service.list_jobs())} enabled job(s)")
+
+        try:
+            await shutdown_event.wait()
+        finally:
+            cron_service.stop()
+            logger.info("Cron service stopped")
+
+    logger.info("Daemon shutdown complete")
 
 
 @daemon_app.command("run")
-def daemon_run():
+def daemon_run(
+    serve_api: bool = typer.Option(False, "--serve", help="Also start the API server"),
+    host: str = typer.Option("127.0.0.1", "--host", help="API server bind address"),
+    port: int = typer.Option(7700, "--port", help="API server bind port"),
+):
     """Run daemon in foreground (for service managers)."""
     from picobot.daemon.logging import setup_daemon_logging
 
