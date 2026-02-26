@@ -111,6 +111,7 @@ class FailureDiagnosis(BaseModel):
     summary: str                          # one-line description of what went wrong
     fix_target: str                       # file to edit (e.g. "TOOLS.md", "tool:filesystem", "eval_task:L1-write-file")
     fix_suggestion: str                   # concrete suggestion for the fix
+    reasoning: str = ""                   # full diagnostic reasoning from the LLM
     tool_trace_summary: str = ""          # abbreviated tool call sequence
     agent_response: str = ""              # truncated agent response
 

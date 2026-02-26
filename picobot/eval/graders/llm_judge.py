@@ -52,7 +52,7 @@ class LLMJudgeGrader:
 
     def __init__(self, provider=None, model: str | None = None):
         self._provider = provider
-        self._model = model or "anthropic/claude-haiku-4-5-20251001"
+        self._model = model  # resolved at grade time from provider if None
 
     @property
     def provider(self):
@@ -102,7 +102,7 @@ class LLMJudgeGrader:
             {"role": "user", "content": user_msg},
         ]
 
-        model = task.grader.judge_model or self._model
+        model = task.grader.judge_model or self._model or getattr(self._provider, "default_model", None) or getattr(self._provider, "get_default_model", lambda: None)()
 
         try:
             try:

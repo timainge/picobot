@@ -39,7 +39,7 @@ class KBTool(Tool):
                 },
                 "path": {
                     "type": "string",
-                    "description": "Relative path to read (for read action)",
+                    "description": "Relative path to read (for read action). Must include the topic prefix, e.g. 'projects/my-entry.md'",
                 },
                 "topic": {
                     "type": "string",
@@ -60,7 +60,7 @@ class KBTool(Tool):
                 },
                 "query": {
                     "type": "string",
-                    "description": "Search query (for search action)",
+                    "description": "Search query — plain text keywords (for search action). Do NOT use prefixes like 'tag:' or 'title:'; just pass natural language terms",
                 },
             },
             "required": ["action"],
@@ -80,7 +80,10 @@ class KBTool(Tool):
         if action == "read":
             if not path:
                 return "Error: path is required for read action"
-            return self._kb.read(path)
+            result = self._kb.read(path)
+            if not result:
+                return f"(File exists but is empty: {path})"
+            return result
 
         elif action == "store":
             if not topic:

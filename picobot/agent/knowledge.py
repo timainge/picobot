@@ -599,7 +599,7 @@ class KnowledgeBase:
         if not doc_ids:
             return "No results found."
 
-        lines = [f"Found {len(doc_ids)} result(s):\n"]
+        found = []
         for doc_id in doc_ids:
             file_path = self.base / doc_id
             if not file_path.exists():
@@ -608,9 +608,16 @@ class KnowledgeBase:
             fm, _ = self._parse_frontmatter(content)
             title = fm.get("title", file_path.stem)
             tags_str = ", ".join(fm.get("tags", []))
-            lines.append(f"- **{title}** ({doc_id})")
+            entry_line = f"- **{title}** ({doc_id})"
             if tags_str:
-                lines.append(f"  Tags: {tags_str}")
+                entry_line += f"\n  Tags: {tags_str}"
+            found.append(entry_line)
+
+        if not found:
+            return "No results found."
+
+        lines = [f"Found {len(found)} result(s):\n"]
+        lines.extend(found)
         return "\n".join(lines)
 
     def _search_frontmatter(self, query: str, topic: str | None = None) -> list[dict]:

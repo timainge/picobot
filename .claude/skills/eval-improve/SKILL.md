@@ -44,13 +44,17 @@ Each failure has:
 ## Process
 
 1. Parse the diagnosis JSON from your input.
-2. Group failures by `fix_target` so you make one pass per file.
-3. For each target file:
+2. **Understand context first**: Read the target files and any related files to understand how
+   they currently work and what role they play in the system. Don't edit blind.
+3. Group failures by `fix_target` so you make one pass per file.
+4. For each target file:
    a. Resolve the target to an actual file path (see Target Resolution).
    b. Read the file.
    c. Make the minimum edit needed to address all failures targeting that file.
    d. If the file is a `.py` file, run `ruff check --fix` on it after editing.
-4. After all edits, print the structured summary (see Output).
+5. Before finalizing, review each change: would this improvement make sense to someone
+   who has never seen the eval tasks? If not, generalize it.
+6. After all edits, print the structured summary (see Output).
 
 ## Target Resolution
 
@@ -169,9 +173,19 @@ Examples:
 
 ## Principles
 
+- **General-purpose fixes only.** Every change must improve the agent for all users and
+  scenarios, not just the failing eval task. Ask yourself: "Would this make sense if I
+  didn't know the eval existed?" If not, reframe or skip it.
+- **No overfitting.** Never add task-specific hacks, hardcoded responses, or special-case
+  logic that only helps pass a particular test. The eval tests are samples of real usage —
+  fix the underlying capability gap, not the test case.
+- **Understand before editing.** Read the target file and its surrounding context before
+  making changes. Understand what exists and why before adding or modifying.
 - One conceptual change per file. If multiple failures target the same file, combine them into one coherent edit, but keep it focused.
 - Minimum viable fix. Do not over-engineer or add speculative improvements.
 - If a `fix_suggestion` is unclear or seems risky, skip it and explain why in the Skipped section.
 - Prefer workspace file edits (cheap and reversible) over code changes (higher risk).
+- When editing workspace docs, write instructions that read naturally as agent guidance,
+  not as responses to specific test failures.
 - Do not create new files. Only edit existing ones.
 - Do not add tests. The eval loop itself validates whether the fix works.

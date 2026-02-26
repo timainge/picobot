@@ -41,6 +41,7 @@ class EvalImproveLoop:
         max_tries: int = 5,
         output_dir: Path | None = None,
         workspace: Path | None = None,
+        auto_accept: bool = False,
     ):
         self.provider = provider
         self.config = config
@@ -48,17 +49,21 @@ class EvalImproveLoop:
         self.task_id = task_id
         self.runs = runs
         self.max_tries = max_tries
-        self.output_dir = output_dir or Path("results/eval-improve")
+        self.output_dir = output_dir or Path(f"results/eval-improve-{datetime.now().strftime('%Y%m%d-%H%M%S')}")
         self.workspace = workspace or Path("~/.picobot/workspace").expanduser()
         self.repo_root = Path(__file__).parent.parent.parent.resolve()
+        self.auto_accept = auto_accept
 
         self.output_dir.mkdir(parents=True, exist_ok=True)
 
-    async def run(self, on_status=None) -> list[IterationRecord]:
+    async def run(self, on_status=None, on_accept=None) -> list[IterationRecord]:
         """Execute the full improve loop.
 
         Args:
             on_status: Optional callback ``(str) -> None`` for status messages.
+            on_accept: Optional callback ``(IterationRecord) -> bool`` that decides
+                whether to accept an improvement. Called when verdict is "improved".
+                Return True to accept, False to reject. If None, uses auto_accept flag.
 
         Returns:
             List of IterationRecord for each iteration attempted.
@@ -122,7 +127,7 @@ class EvalImproveLoop:
 
                 # 2d. Invoke Claude Code with eval-improve skill
                 status(f"[iter {try_num}] Claude Code improving...")
-                cc_success = self._invoke_claude_code(diagnosis, worktree_path, ws_dir)
+                cc_success = self._invoke_claude_code(diagnosis, worktree_path, ws_dir, try_num=try_num)
 
                 if not cc_success:
                     status(f"[iter {try_num}] Claude Code invocation failed, discarding.")
@@ -157,19 +162,28 @@ class EvalImproveLoop:
                 )
 
                 if verdict == "improved":
-                    record.accepted = True
+                    # Determine acceptance
+                    if on_accept:
+                        accepted = on_accept(record)
+                    else:
+                        accepted = self.auto_accept
+
+                    record.accepted = accepted
                     iterations.append(record)
 
-                    # Copy improved files back to real locations
-                    self._apply_worktree_changes(worktree_path, ws_dir)
-                    current_baseline = candidate_suite
-                    baseline_rate = candidate_rate
-                    no_improvement_streak = 0
+                    if accepted:
+                        self._apply_worktree_changes(worktree_path, ws_dir)
+                        current_baseline = candidate_suite
+                        baseline_rate = candidate_rate
+                        no_improvement_streak = 0
 
-                    status(f"[iter {try_num}] Changes staged for acceptance.")
-                    if candidate_rate >= 1.0:
-                        status(f"[iter {try_num}] Reached 100% — stopping.")
-                        break
+                        status(f"[iter {try_num}] Changes accepted.")
+                        if candidate_rate >= 1.0:
+                            status(f"[iter {try_num}] Reached 100% — stopping.")
+                            break
+                    else:
+                        no_improvement_streak += 1
+                        status(f"[iter {try_num}] Changes rejected by user.")
                 else:
                     record.accepted = False
                     iterations.append(record)
@@ -249,7 +263,7 @@ class EvalImproveLoop:
 
         return ws_dir
 
-    def _invoke_claude_code(self, diagnosis: DiagnosisResult, worktree_path: Path, ws_dir: Path) -> bool:
+    def _invoke_claude_code(self, diagnosis: DiagnosisResult, worktree_path: Path, ws_dir: Path, try_num: int = 0) -> bool:
         """Invoke Claude Code with the eval-improve skill on the worktree.
 
         Returns True if the invocation succeeded (Claude Code exited 0).
@@ -262,13 +276,44 @@ class EvalImproveLoop:
             f"  - {name} -> {ws_rel}/{name}" for name in self._WORKSPACE_FILES
         )
 
-        prompt = f"""You are running the eval-improve skill. Here is the diagnosis of eval failures:
+        prompt = f"""You are running the eval-improve skill for picobot — a ReAct-loop AI agent
+framework with structured knowledge base, tool system, and workspace bootstrap files.
+
+## Context
+
+Before making any changes, understand the system you're improving:
+- picobot is a general-purpose AI agent. Eval tasks test its capabilities across
+  levels (L1=single-tool, L2=multi-step, L3+=complex composition).
+- Workspace files (AGENTS.md, TOOLS.md, etc.) are the agent's persistent instructions —
+  they apply to ALL tasks, not just the failing ones.
+- Tool implementations serve all use cases, not just eval scenarios.
+
+## Diagnosis
 
 {diagnosis_json}
 
-Read the eval-improve skill at .claude/skills/eval-improve/SKILL.md for instructions.
+## Instructions
 
-IMPORTANT — File path overrides for this run:
+Read the eval-improve skill at .claude/skills/eval-improve/SKILL.md for detailed rules.
+
+CRITICAL — Avoid overfitting:
+- DO NOT add task-specific hacks or hardcoded responses. Fixes must be general-purpose
+  improvements that help the agent across all scenarios.
+- When editing workspace files, think "would this instruction make sense to a human
+  reading it without knowing about the eval task?" If not, reframe it as a general rule.
+- When editing tool code, fix the underlying bug or limitation — don't add special-case
+  logic for specific inputs.
+- Prefer improving clarity of existing instructions over adding new rules.
+
+## Approach
+
+1. Read the target files to understand their current content and purpose.
+2. Read any relevant tool implementations or workspace docs for context.
+3. Make the minimum general-purpose fix that addresses the root cause.
+4. Verify the fix makes sense independent of the specific eval task.
+
+## File path overrides
+
 Workspace bootstrap files are at .eval-workspace/ (not ~/.picobot/workspace/).
 {target_map}
 Tool implementations are at picobot/agent/tools/ (relative to cwd).
@@ -291,11 +336,19 @@ After making changes, summarize what you changed."""
                 timeout=300,
             )
 
+            # Save full output for debugging
+            output_file = self.output_dir / f"claude-output-{try_num}.txt"
+            with open(output_file, "w", encoding="utf-8") as f:
+                f.write(f"=== PROMPT ===\n{prompt}\n\n")
+                f.write(f"=== STDOUT ===\n{result.stdout}\n\n")
+                f.write(f"=== STDERR ===\n{result.stderr}\n\n")
+                f.write(f"=== EXIT CODE: {result.returncode} ===\n")
+
             if result.returncode != 0:
                 logger.error("Claude Code failed (exit %d): %s", result.returncode, result.stderr[:500])
                 return False
 
-            logger.info("Claude Code output: %s", result.stdout[:1000])
+            logger.info("Claude Code output saved to %s", output_file)
             return True
 
         except subprocess.TimeoutExpired:

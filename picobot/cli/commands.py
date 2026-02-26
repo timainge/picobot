@@ -1603,7 +1603,8 @@ def eval_improve(
     task: str = typer.Option(None, "--task", "-t", help="Run a single task by ID"),
     runs: int = typer.Option(1, "--runs", "-k", help="Number of runs per task"),
     max_tries: int = typer.Option(5, "--max-tries", "-n", help="Maximum improvement iterations"),
-    output_dir: str = typer.Option("results/eval-improve", "--output-dir", "-o", help="Output directory"),
+    output_dir: str = typer.Option(None, "--output-dir", "-o", help="Output directory (default: results/eval-improve-TIMESTAMP)"),
+    auto_accept: bool = typer.Option(False, "--auto-accept", help="Auto-accept improvements without prompting"),
 ):
     """Run the eval-and-improve loop with Claude Code as the improvement agent."""
     from picobot.config.loader import load_config
@@ -1624,10 +1625,28 @@ def eval_improve(
         task_id=task,
         runs=runs,
         max_tries=max_tries,
-        output_dir=Path(output_dir),
+        output_dir=Path(output_dir) if output_dir else None,
+        auto_accept=auto_accept,
     )
 
-    iterations = asyncio.run(loop.run(on_status=on_status))
+    def on_accept(record) -> bool:
+        """Prompt user to accept or reject an improvement."""
+        if auto_accept:
+            return True
+        console.print("\n[bold]Improvement found. Changes:[/bold]")
+        for c in record.changes:
+            f = c.get("file", "?")
+            if f.startswith(".eval-workspace/") or f.startswith("picobot/"):
+                console.print(f"  [cyan]{f}[/cyan]")
+        console.print()
+        response = typer.prompt("Accept changes? [y/n/diff]", default="y")
+        if response.lower() == "diff":
+            diff = loop.get_diff_summary()
+            console.print(f"\n{diff}\n")
+            response = typer.prompt("Accept changes? [y/n]", default="y")
+        return response.lower() in ("y", "yes")
+
+    iterations = asyncio.run(loop.run(on_status=on_status, on_accept=on_accept))
 
     # Summary
     console.print(f"\n[bold]Improve loop complete — {len(iterations)} iteration(s)[/bold]")
@@ -1644,7 +1663,7 @@ def eval_improve(
     else:
         console.print("[dim]No improvements accepted.[/dim]")
 
-    console.print(f"\n[dim]Results in {output_dir}/[/dim]")
+    console.print(f"\n[dim]Results in {loop.output_dir}/[/dim]")
 
 
 if __name__ == "__main__":

@@ -45,6 +45,7 @@ Fix targets should be one of:
 
 Respond with ONLY valid JSON in this exact format:
 {
+    "reasoning": "Step-by-step analysis of what went wrong and why",
     "category": "TOOL_MISUSE",
     "summary": "Agent wrote to /tmp instead of workspace directory",
     "fix_target": "TOOLS.md",
@@ -180,14 +181,14 @@ async def diagnose_failures(
         suite_result: The eval suite result containing pass/fail results.
         tasks: The full list of EvalTask definitions (used to look up instructions).
         provider: An LLM provider instance (must implement ``chat()``).
-        model: Model to use for diagnosis. Defaults to Haiku.
+        model: Model to use for diagnosis. Defaults to the provider's default model.
         logs_dir: Directory containing session JSONL logs. If provided, tool call
             traces are loaded from ``{logs_dir}/eval_{task_id}.jsonl``.
 
     Returns:
         A DiagnosisResult with classified failures and category counts.
     """
-    diag_model = model or "anthropic/claude-haiku-4-5-20251001"
+    diag_model = model or getattr(provider, "default_model", None) or getattr(provider, "get_default_model", lambda: None)()
 
     # Build a task lookup by id
     task_map: dict[str, EvalTask] = {t.id: t for t in tasks}
@@ -281,6 +282,7 @@ async def diagnose_failures(
                 summary=parsed.get("summary", "No summary provided"),
                 fix_target=parsed.get("fix_target", "AGENTS.md"),
                 fix_suggestion=parsed.get("fix_suggestion", "No suggestion provided"),
+                reasoning=parsed.get("reasoning", ""),
                 tool_trace_summary=tool_trace,
                 agent_response=agent_response[:500],
             ))
