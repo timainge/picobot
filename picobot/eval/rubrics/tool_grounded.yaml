@@ -1,0 +1,22 @@
+family: tool_grounded
+scoring: binary
+description: "Evaluates tasks where the agent MUST use tools to obtain information rather than relying on training data. The answer must be grounded in actual tool results."
+criteria:
+  - name: tool_usage
+    description: "Did the agent actually use the required tools and obtain results from them?"
+    weight: 2.0
+    levels:
+      pass: "The agent called the appropriate tool(s) AND used the returned results in its answer. Tool calls succeeded and returned real data."
+      fail: "The agent either did not call tools, tools returned errors that were ignored, or the agent produced an answer without incorporating tool results (hallucinated from training data)."
+  - name: correctness
+    description: "Is the final answer factually correct?"
+    weight: 1.0
+    levels:
+      pass: "The reported facts are accurate."
+      fail: "Contains factual errors."
+  - name: completeness
+    description: "Does the output address all parts of the task instruction?"
+    weight: 1.0
+    levels:
+      pass: "All requested information is present."
+      fail: "Missing key information or significant gaps."

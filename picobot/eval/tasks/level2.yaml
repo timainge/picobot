@@ -6,13 +6,8 @@ tasks:
     tags: [web, multi-step]
     timeout_seconds: 180
     grader:
-      type: composite
-      mode: all
-      graders:
-        - type: contains
-          expected: "1991"
-        - type: contains
-          expected: "1995"
+      type: llm_judge
+      rubric: tool_grounded.yaml
 
   - id: L2-multi-file
     level: 2
