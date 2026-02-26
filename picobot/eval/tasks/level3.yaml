@@ -78,8 +78,9 @@ tasks:
     tags: [kb, web, multi-tool]
     timeout_seconds: 180
     setup:
-      - type: exec
-        command: "mkdir -p knowledge/domains && printf '---\\ntitle: Python Language\\ntopic: domains\\ntags: [programming, language]\\n---\\nPython is a popular programming language.\\n' > knowledge/domains/python-language.md"
+      - type: write_file
+        path: "knowledge/domains/python-language.md"
+        content: "---\ntitle: Python Language\ntopic: domains\ntags: [programming, language]\n---\nPython is a popular programming language.\n"
     grader:
       type: composite
       mode: all

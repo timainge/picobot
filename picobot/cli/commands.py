@@ -1506,5 +1506,146 @@ def eval_run(
             console.print(comparison.summary())
 
 
+@eval_app.command("diagnose")
+def eval_diagnose(
+    results_file: str = typer.Argument(help="Path to eval results JSON file"),
+    output: str = typer.Option(None, "--output", "-o", help="Write diagnosis JSON to file"),
+):
+    """Diagnose eval failures — classify each failure and suggest fixes."""
+    from picobot.config.loader import load_config
+    from picobot.eval.diagnose import diagnose_failures
+    from picobot.eval.runner import EvalRunner
+    from picobot.eval.schema import EvalSuiteResult
+
+    results_path = Path(results_file)
+    if not results_path.exists():
+        console.print(f"[red]File not found: {results_path}[/red]")
+        raise typer.Exit(1)
+
+    suite = EvalSuiteResult.model_validate_json(results_path.read_text())
+    failed = [r for r in suite.results if not r.passed]
+    if not failed:
+        console.print("[green]No failures to diagnose — all tasks passed.[/green]")
+        raise typer.Exit(0)
+
+    config = load_config()
+    provider = _make_provider(config)
+
+    runner = EvalRunner(provider=None, config=config)
+    tasks = runner.load_tasks()
+
+    logs_dir = Path("~/.picobot/data/logs").expanduser()
+
+    console.print(f"[cyan]Diagnosing {len(failed)} failure(s)...[/cyan]")
+    diagnosis = asyncio.run(diagnose_failures(
+        suite_result=suite,
+        tasks=tasks,
+        provider=provider,
+        logs_dir=logs_dir if logs_dir.is_dir() else None,
+    ))
+
+    # Display results
+    for f in diagnosis.failures:
+        console.print(f"\n[bold]{f.task_id}[/bold] — [yellow]{f.category}[/yellow]")
+        console.print(f"  {f.summary}")
+        console.print(f"  Fix: [cyan]{f.fix_target}[/cyan] — {f.fix_suggestion}")
+
+    console.print("\n[bold]Category totals:[/bold]")
+    for cat, count in sorted(diagnosis.category_counts.items()):
+        console.print(f"  {cat}: {count}")
+
+    if output:
+        out_path = Path(output)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(diagnosis.model_dump_json(indent=2))
+        console.print(f"\n[dim]Diagnosis written to {out_path}[/dim]")
+
+
+@eval_app.command("compare")
+def eval_compare(
+    baseline_file: str = typer.Argument(help="Path to baseline results JSON"),
+    candidate_file: str = typer.Argument(help="Path to candidate results JSON"),
+    fmt: str = typer.Option("text", "--format", "-f", help="Output format: text or json"),
+):
+    """Compare two eval result files."""
+    from picobot.eval.baseline import compare_results
+    from picobot.eval.schema import EvalSuiteResult
+
+    baseline_path = Path(baseline_file)
+    candidate_path = Path(candidate_file)
+
+    for p in (baseline_path, candidate_path):
+        if not p.exists():
+            console.print(f"[red]File not found: {p}[/red]")
+            raise typer.Exit(1)
+
+    baseline_suite = EvalSuiteResult.model_validate_json(baseline_path.read_text())
+    candidate_suite = EvalSuiteResult.model_validate_json(candidate_path.read_text())
+
+    comparison = compare_results(baseline_suite, candidate_suite)
+
+    if fmt == "json":
+        import json
+        console.print(json.dumps(comparison.to_dict(), indent=2))
+    else:
+        b_rate = baseline_suite.summary.get("pass_rate", 0.0)
+        c_rate = candidate_suite.summary.get("pass_rate", 0.0)
+        console.print(f"[bold]Baseline:[/bold] {b_rate:.1%}  [bold]Candidate:[/bold] {c_rate:.1%}")
+        verdict = comparison.to_dict()["verdict"]
+        color = {"improved": "green", "regressed": "red", "mixed": "yellow"}.get(verdict, "dim")
+        console.print(f"[{color}]Verdict: {verdict.upper()}[/{color}]")
+        console.print(comparison.summary())
+
+
+@eval_app.command("improve")
+def eval_improve(
+    level: int = typer.Option(None, "--level", "-l", help="Filter by difficulty level"),
+    task: str = typer.Option(None, "--task", "-t", help="Run a single task by ID"),
+    runs: int = typer.Option(1, "--runs", "-k", help="Number of runs per task"),
+    max_tries: int = typer.Option(5, "--max-tries", "-n", help="Maximum improvement iterations"),
+    output_dir: str = typer.Option("results/eval-improve", "--output-dir", "-o", help="Output directory"),
+):
+    """Run the eval-and-improve loop with Claude Code as the improvement agent."""
+    from picobot.config.loader import load_config
+    from picobot.eval.graders import configure_llm_judge
+    from picobot.eval.improve import EvalImproveLoop
+
+    config = load_config()
+    provider = _make_provider(config)
+    configure_llm_judge(provider)
+
+    def on_status(msg: str) -> None:
+        console.print(msg)
+
+    loop = EvalImproveLoop(
+        provider=provider,
+        config=config,
+        level=level,
+        task_id=task,
+        runs=runs,
+        max_tries=max_tries,
+        output_dir=Path(output_dir),
+    )
+
+    iterations = asyncio.run(loop.run(on_status=on_status))
+
+    # Summary
+    console.print(f"\n[bold]Improve loop complete — {len(iterations)} iteration(s)[/bold]")
+    accepted = [i for i in iterations if i.accepted]
+    if accepted:
+        console.print(f"[green]Accepted improvements: {len(accepted)}[/green]")
+        final_rate = accepted[-1].candidate_pass_rate
+        initial_rate = iterations[0].baseline_pass_rate
+        console.print(f"Pass rate: {initial_rate:.1%} -> {final_rate:.1%}")
+        console.print("\nChanged files:")
+        for it in accepted:
+            for c in it.changes:
+                console.print(f"  {c.get('file', '?')}")
+    else:
+        console.print("[dim]No improvements accepted.[/dim]")
+
+    console.print(f"\n[dim]Results in {output_dir}/[/dim]")
+
+
 if __name__ == "__main__":
     app()

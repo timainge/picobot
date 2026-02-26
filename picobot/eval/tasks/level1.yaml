@@ -36,8 +36,9 @@ tasks:
     instruction: "Search the knowledge base for entries tagged 'eval-test'. Report the title of the entry you find."
     tags: [kb, search]
     setup:
-      - type: exec
-        command: "mkdir -p knowledge/projects && printf '---\\ntitle: Eval Test Entry\\ntopic: projects\\ntags: [eval-test, fixture]\\n---\\nThis is a test knowledge base entry for evaluation purposes.\\n' > knowledge/projects/eval-test-entry.md"
+      - type: write_file
+        path: "knowledge/projects/eval-test-entry.md"
+        content: "---\ntitle: Eval Test Entry\ntopic: projects\ntags: [eval-test, fixture]\n---\nThis is a test knowledge base entry for evaluation purposes.\n"
     grader:
       type: contains
       expected: "Eval Test Entry"

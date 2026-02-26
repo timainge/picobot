@@ -37,17 +37,23 @@ _GIT_ENV = {
 
 
 class EvalRunner:
+    # Bootstrap files to copy from workspace overlay into each task's temp workspace.
+    # Matches ContextBuilder.BOOTSTRAP_FILES plus IDENTITY.md.
+    _OVERLAY_FILES = ["IDENTITY.md", "AGENTS.md", "SOUL.md", "USER.md", "TOOLS.md"]
+
     def __init__(
         self,
         provider: Any,
         config: Any,
         tasks_dir: Path | None = None,
         output_path: Path | None = None,
+        workspace_overlay: Path | None = None,
     ):
         self.provider = provider
         self.config = config
         self.tasks_dir = tasks_dir or Path(__file__).parent / "tasks"
         self.output_path = output_path
+        self.workspace_overlay = workspace_overlay
 
     def load_tasks(self, level: int | None = None, task_id: str | None = None) -> list[EvalTask]:
         """Load task definitions from YAML files, with optional filtering."""
@@ -107,7 +113,41 @@ class EvalRunner:
             env=_GIT_ENV,
         )
 
+        # Apply workspace overlay (bootstrap files from e.g. a worktree)
+        # after setup steps so overlay files take precedence
+        self._apply_workspace_overlay(workspace)
+
         return workspace
+
+    def _apply_workspace_overlay(self, workspace: Path) -> None:
+        """Copy bootstrap files from the overlay directory into the workspace.
+
+        When running evals on a worktree where workspace files (AGENTS.md,
+        TOOLS.md, etc.) have been modified, this copies those modified files
+        into the eval task's temp workspace so the agent sees the updated
+        instructions.
+
+        Only files that exist in the overlay directory are copied. Files are
+        copied after setup steps so the overlay takes precedence over any
+        setup-created bootstrap files.
+        """
+        if self.workspace_overlay is None:
+            return
+
+        overlay = Path(self.workspace_overlay)
+        if not overlay.is_dir():
+            logger.warning("Workspace overlay path does not exist: %s", overlay)
+            return
+
+        copied = []
+        for filename in self._OVERLAY_FILES:
+            src = overlay / filename
+            if src.is_file():
+                shutil.copy2(src, workspace / filename)
+                copied.append(filename)
+
+        if copied:
+            logger.info("Applied workspace overlay: %s", ", ".join(copied))
 
     async def _run_single_task(self, task: EvalTask) -> EvalResult:
         """Run a single eval task and grade the result."""

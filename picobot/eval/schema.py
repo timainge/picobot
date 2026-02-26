@@ -98,3 +98,44 @@ class EvalSuiteResult(BaseModel):
     timestamp: str = ""
     model: str = ""
     summary: dict = Field(default_factory=dict)
+
+
+class FailureDiagnosis(BaseModel):
+    """Diagnosis of a single eval task failure."""
+
+    task_id: str
+    category: Literal[
+        "PROMPT_GAP", "TOOL_MISUSE", "TOOL_BUG", "PLANNING_ERROR",
+        "HALLUCINATION", "CONTEXT_MISSING", "FORMAT_MISMATCH", "TIMEOUT",
+    ]
+    summary: str                          # one-line description of what went wrong
+    fix_target: str                       # file to edit (e.g. "TOOLS.md", "tool:filesystem", "eval_task:L1-write-file")
+    fix_suggestion: str                   # concrete suggestion for the fix
+    tool_trace_summary: str = ""          # abbreviated tool call sequence
+    agent_response: str = ""              # truncated agent response
+
+
+class DiagnosisResult(BaseModel):
+    """Result of diagnosing an eval suite run."""
+
+    run_id: str = ""
+    timestamp: str = ""
+    pass_rate: float = 0.0
+    total_tasks: int = 0
+    failures: list[FailureDiagnosis] = Field(default_factory=list)
+    category_counts: dict[str, int] = Field(default_factory=dict)
+
+
+class IterationRecord(BaseModel):
+    """Record of a single eval-improve iteration."""
+
+    iter: int
+    timestamp: str = ""
+    baseline_pass_rate: float = 0.0
+    candidate_pass_rate: float = 0.0
+    verdict: str = ""                     # improved, regressed, mixed, unchanged
+    accepted: bool = False
+    changes: list[dict] = Field(default_factory=list)   # [{file, summary}]
+    failures_diagnosed: int = 0
+    categories: dict[str, int] = Field(default_factory=dict)
+    cost_usd: float = 0.0
