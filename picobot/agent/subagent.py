@@ -44,6 +44,7 @@ class SubagentManager:
         allow_paths: list[str] | None = None,
         block_paths: list[str] | None = None,
         max_depth: int = 2,
+        mcp_manager: object | None = None,
     ):
         from picobot.config.schema import ExecToolConfig
         self.provider = provider
@@ -55,6 +56,7 @@ class SubagentManager:
         self.allow_paths = allow_paths or []
         self.block_paths = block_paths or []
         self.max_depth = max_depth
+        self.mcp_manager = mcp_manager  # Shared MCPClientManager from parent
         self._running_tasks: dict[str, asyncio.Task[None]] = {}
         self.registry = SubagentRegistry()
         self._session_key: str = "cli:direct"
@@ -116,11 +118,13 @@ class SubagentManager:
             tools.register(KBTool(workspace=self.workspace))
 
             # Tool search — sub-agents get their own registry (loaded tools stay local)
+            # but share the parent's MCP connections
             kb = KnowledgeBase(workspace=self.workspace)
-            tg_registry = ToolGroupRegistry(kb)
+            tg_registry = ToolGroupRegistry(kb, mcp_manager=self.mcp_manager)
             tools.register(ToolSearchTool(
                 tool_group_registry=tg_registry,
                 tool_registry=tools,  # sub-agent's own registry, not parent's
+                mcp_manager=self.mcp_manager,
             ))
 
             if PLAYWRIGHT_AVAILABLE:

@@ -181,7 +181,7 @@ At runtime, the system prompt lists available tool groups (name, source, tool co
 
 Security controls include per-server tool allowlists, output truncation limits, and description hash verification for MCP servers. Plugins can be disabled individually via config.
 
-See [docs/research/plugin-system/testing.md](docs/research/plugin-system/testing.md) for the full testing guide.
+See [docs/research/plugin-system/plan.md](docs/research/plugin-system/plan.md) for the consolidated plugin system plan.
 
 ## Configuration
 

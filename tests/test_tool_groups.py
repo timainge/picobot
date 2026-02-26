@@ -188,21 +188,16 @@ def test_list_summaries(tmp_path):
 # get_tool_schemas tests
 # ---------------------------------------------------------------------------
 
-def test_get_tool_schemas_returns_minimal(tmp_path):
+def test_get_tool_schemas_empty_without_mcp_manager(tmp_path):
+    """MCP source descriptor returns empty schemas when no MCP manager available."""
     kb = _make_kb(tmp_path, {"github.md": SAMPLE_DESCRIPTOR})
     reg = ToolGroupRegistry(kb)
     desc = reg.get("GitHub Integration")
     assert desc is not None
+    assert desc.source == "mcp"
+    # No MCP manager → can't resolve real schemas → returns empty
     schemas = reg.get_tool_schemas(desc)
-    assert len(schemas) == 2
-    tool_names = [s["function"]["name"] for s in schemas]
-    assert "search_repositories" in tool_names
-    assert "create_issue" in tool_names
-    for s in schemas:
-        assert s["type"] == "function"
-        assert "name" in s["function"]
-        assert "description" in s["function"]
-        assert "parameters" in s["function"]
+    assert schemas == []
 
 
 def test_get_tool_schemas_empty_for_no_tools(tmp_path):

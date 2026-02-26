@@ -6,7 +6,7 @@ Research fork of HKUDS/nanobot focused on agent loop reliability and knowledge a
 
 ```
 uv pip install -e ".[dev]"   # install (use uv, not pip)
-pytest tests/ -v              # run tests (340 tests)
+pytest tests/ -v              # run tests (655 tests)
 ruff check picobot/ tests/    # lint
 ruff check --fix picobot/     # auto-fix lint issues
 picobot init                  # init config + workspace + KB
@@ -30,6 +30,11 @@ Key entry points:
 - `picobot/agent/knowledge.py` — progressive KB with git sync
 - `picobot/agent/subagent.py` — sub-agent execution with depth tracking
 - `picobot/agent/budget.py` — token budget management
+- `picobot/agent/plugins.py` — entry-point plugin discovery (`picobot.tools` entry points)
+- `picobot/agent/tools/mcp_client.py` — MCP client manager + MCPToolProxy
+- `picobot/agent/tool_groups.py` — tool group registry (resolves schemas from MCP/entry-point/builtin)
+- `picobot/agent/mcp_bridge.py` — syncs MCP tool definitions to KB descriptors
+- `picobot/agent/tools/tool_search.py` — dynamic tool discovery and loading
 - `picobot/agent/tools/` — tool implementations (filesystem, shell, web, browser, cron, spawn, kb)
 - `picobot/cli/commands.py` — CLI entry point (typer app)
 - `picobot/config/schema.py` — Pydantic config models
@@ -54,12 +59,24 @@ Data: `~/.picobot/data/logs/*.jsonl` (tool call logs), `~/.picobot/data/subagent
 - Skills frontmatter uses simple line-by-line YAML parser (no nested structures). `always` flag goes in `metadata: '{"picobot": {"always": true}}'` JSON string, not as a top-level key
 - Workspace is git-tracked — `WorkspaceGit` auto-commits at session boundaries. `picobot wipe` destroys `.git` and re-inits
 - Browser tool requires `playwright` optional dependency — guarded by `PLAYWRIGHT_AVAILABLE` sentinel
+- MCP client requires `fastmcp` optional dependency — guarded by `MCP_AVAILABLE` sentinel. Install with `pip install picobot[mcp]`
+
+## Plugin System & MCP
+
+Entry-point plugins and MCP servers are wired into the agent loop:
+
+- `discover_tool_plugins()` is called in `_register_default_tools()` — pip-installed plugins auto-register at init
+- MCP servers connect at start of `process_direct()`, proxy tools registered, descriptors synced to KB
+- `tool_search` resolves real tool schemas and registers actual tool instances (MCPToolProxy or plugin Tool)
+- Sub-agents share the parent's MCPClientManager (shared connections) but load tools into their own local ToolRegistry
+- Config: `tools.mcp_servers` (Claude Desktop-compatible format), `tools.mcp_security` (allowlists, hashing, output limits), `plugins.disabled`
+- MCP disconnect happens in the `process_direct()` finally block alongside browser cleanup
 
 ## Knowledge Base
 
 The `kb` tool is the agent's persistent memory. No legacy `memory.py` — KB is the sole memory system.
 
-- Topics: `self/` (stable/processed), `user/`, `projects/`, `domains/`, `journal/` (raw captures)
+- Topics: `self/` (stable/processed), `user/`, `projects/`, `domains/`, `journal/` (raw captures), `tools/` (tool group descriptors)
 - Entries use YAML frontmatter (title, topic, tags, created, updated)
 - Two-phase search: frontmatter tags/title first, full-text fallback
 - Duplicate detection on store (title >60% overlap or content >70% overlap)
@@ -98,4 +115,4 @@ When a task is well-defined (TASK files, ROADMAP items, SCRATCH.md TODOs), proce
 - `docs/architecture.md` — full module map and system design
 - `docs/features.md` — feature rationale and design decisions
 
-Phases 1-7 done. Phases 8-9 TODO.
+Phases 1-7 done. Phase 8 (plugin/MCP wiring) done. Phase 9 TODO.

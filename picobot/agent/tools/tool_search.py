@@ -18,9 +18,15 @@ class ToolSearchTool(Tool):
     Matching tool groups are dynamically loaded into the active tool set.
     """
 
-    def __init__(self, tool_group_registry: ToolGroupRegistry, tool_registry: ToolRegistry):
+    def __init__(
+        self,
+        tool_group_registry: ToolGroupRegistry,
+        tool_registry: ToolRegistry,
+        mcp_manager: object | None = None,
+    ):
         self._tg_registry = tool_group_registry
         self._tool_registry = tool_registry
+        self._mcp_manager = mcp_manager  # MCPClientManager
         self._loaded_groups: set[str] = set()  # paths of already-loaded groups
 
     @property
@@ -80,13 +86,7 @@ class ToolSearchTool(Tool):
             lines.append(f"- **{title}** (source: {descriptor.source}, tools: {tool_names})")
 
             if path not in self._loaded_groups:
-                schemas = self._tg_registry.get_tool_schemas(descriptor)
-                for schema in schemas:
-                    func = schema.get("function", {})
-                    tool_name = func.get("name", "")
-                    if tool_name and not self._tool_registry.has(tool_name):
-                        logger.info(f"Loaded tool '{tool_name}' from group '{title}'")
-
+                self._load_group_tools(descriptor)
                 self._loaded_groups.add(path)
                 loaded_count += 1
 
@@ -102,3 +102,28 @@ class ToolSearchTool(Tool):
         header += ":"
 
         return header + "\n" + "\n".join(lines)
+
+    def _load_group_tools(self, descriptor) -> None:
+        """Load actual tool instances from a tool group into the registry."""
+        if descriptor.source == "mcp" and descriptor.server and self._mcp_manager is not None:
+            mgr = self._mcp_manager
+            if hasattr(mgr, "get_tools") and hasattr(mgr, "is_connected"):
+                if mgr.is_connected(descriptor.server):
+                    for proxy in mgr.get_tools(descriptor.server):
+                        if not self._tool_registry.has(proxy.name):
+                            self._tool_registry.register(proxy)
+                            logger.info(f"Loaded MCP tool '{proxy.name}' from group '{descriptor.title}'")
+        elif descriptor.source == "entry-point":
+            from picobot.agent.plugins import discover_tool_plugins
+            for tool_cls in discover_tool_plugins():
+                try:
+                    tool = tool_cls()
+                    if descriptor.tool_names and tool.name not in descriptor.tool_names:
+                        continue
+                    if not self._tool_registry.has(tool.name):
+                        self._tool_registry.register(tool)
+                        logger.info(f"Loaded plugin tool '{tool.name}' from group '{descriptor.title}'")
+                except Exception as e:
+                    logger.warning(f"Failed to load plugin tool {tool_cls}: {e}")
+        else:
+            logger.debug(f"No loader for source '{descriptor.source}' in group '{descriptor.title}'")

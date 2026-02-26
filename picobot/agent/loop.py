@@ -19,6 +19,7 @@ from picobot.agent.events import (
     ToolCallStart,
 )
 from picobot.agent.knowledge import KnowledgeBase
+from picobot.agent.plugins import discover_tool_plugins
 from picobot.agent.result import AgentResult
 from picobot.agent.subagent import SubagentManager
 from picobot.agent.tool_groups import ToolGroupRegistry
@@ -26,6 +27,7 @@ from picobot.agent.tools.browser import PLAYWRIGHT_AVAILABLE
 from picobot.agent.tools.cron import CronTool
 from picobot.agent.tools.filesystem import EditFileTool, ListDirTool, ReadFileTool, WriteFileTool
 from picobot.agent.tools.knowledge import KBTool
+from picobot.agent.tools.mcp_client import MCP_AVAILABLE, MCPClientManager
 from picobot.agent.tools.pathguard import PathGuard
 from picobot.agent.tools.registry import ToolRegistry
 from picobot.agent.tools.shell import ExecTool
@@ -95,6 +97,9 @@ class AgentLoop:
         max_subagent_depth: int = 2,
         token_budget: int = 128000,
         max_history_messages: int = 50,
+        mcp_server_configs: dict | None = None,
+        mcp_security_config: dict | None = None,
+        plugins_disabled: list[str] | None = None,
     ):
         from picobot.config.schema import ExecToolConfig
         self.provider = provider
@@ -110,6 +115,7 @@ class AgentLoop:
         self.firecrawl_api_key = firecrawl_api_key
         self.cron_service = cron_service
         self.max_subagent_depth = max_subagent_depth
+        self.plugins_disabled = plugins_disabled or []
 
         self.budget = TokenBudget(budget=token_budget)
         self.max_history_messages = max_history_messages
@@ -138,7 +144,23 @@ class AgentLoop:
             workspace, max_history_messages=max_history_messages,
         )
         self.tools = ToolRegistry()
-        self.tool_group_registry = ToolGroupRegistry(KnowledgeBase(workspace=workspace))
+        self._kb = KnowledgeBase(workspace=workspace)
+        self.tool_group_registry = ToolGroupRegistry(self._kb)
+
+        # MCP client manager (lazy connect on first use)
+        self.mcp_manager: MCPClientManager | None = None
+        if mcp_server_configs and MCP_AVAILABLE:
+            security = {}
+            if mcp_security_config:
+                security = {
+                    "allowed_tools": mcp_security_config.get("allowed_tools", {}),
+                    "output_max_tokens": mcp_security_config.get("output_max_tokens", 25000),
+                    "hash_tool_descriptions": mcp_security_config.get("hash_tool_descriptions", True),
+                }
+            self.mcp_manager = MCPClientManager(mcp_server_configs, security)
+        elif mcp_server_configs and not MCP_AVAILABLE:
+            logger.warning("MCP servers configured but fastmcp not installed. Install with: pip install picobot[mcp]")
+
         self.subagents = SubagentManager(
             provider=provider,
             workspace=workspace,
@@ -149,6 +171,7 @@ class AgentLoop:
             allow_paths=self.allow_paths,
             block_paths=self.block_paths,
             max_depth=max_subagent_depth,
+            mcp_manager=self.mcp_manager,
         )
 
         self._register_default_tools()
@@ -198,7 +221,17 @@ class AgentLoop:
         self.tools.register(ToolSearchTool(
             tool_group_registry=self.tool_group_registry,
             tool_registry=self.tools,
+            mcp_manager=self.mcp_manager,
         ))
+
+        # Entry-point plugins (pip packages declaring picobot.tools)
+        for tool_cls in discover_tool_plugins(disabled=self.plugins_disabled):
+            try:
+                tool = tool_cls()
+                self.tools.register(tool)
+                logger.info(f"Registered plugin tool: {tool.name}")
+            except Exception as e:
+                logger.warning(f"Failed to init plugin tool {tool_cls}: {e}")
 
     async def _call_llm(
         self,
@@ -406,6 +439,24 @@ class AgentLoop:
         # Stuck detection: track last tool call signature
         last_tool_sig: str | None = None
 
+        # Connect MCP servers and register proxy tools
+        if self.mcp_manager is not None:
+            try:
+                await self.mcp_manager.connect_all()
+                for proxy_tool in self.mcp_manager.get_tools():
+                    if not self.tools.has(proxy_tool.name):
+                        self.tools.register(proxy_tool)
+                # Sync MCP tool group descriptors to KB for tool_search
+                from picobot.agent.mcp_bridge import sync_mcp_descriptors
+                connected = {
+                    sname: self.mcp_manager.get_tool_definitions(sname)
+                    for sname in self.mcp_manager._connected
+                }
+                if connected:
+                    sync_mcp_descriptors(connected, self._kb.base)
+            except Exception as e:
+                logger.error(f"MCP initialization failed: {e}")
+
         try:
             while iteration < self.max_iterations:
                 iteration += 1
@@ -468,12 +519,9 @@ class AgentLoop:
 
                         # Stuck detection: same tool + same args hash twice in a row
                         current_sig = f"{tool_call.name}:{_args_hash(tool_call.arguments)}"
-                        if current_sig == last_tool_sig:
+                        stuck = current_sig == last_tool_sig
+                        if stuck:
                             logger.warning(f"Stuck detected: {tool_call.name} called with same args twice")
-                            messages.append({
-                                "role": "system",
-                                "content": "You appear stuck — try a different approach.",
-                            })
                         last_tool_sig = current_sig
 
                         # Tool execution with error recovery
@@ -485,6 +533,11 @@ class AgentLoop:
 
                         # Truncate oversized tool results
                         result = truncate_tool_result(result)
+
+                        # Append stuck hint to tool result (not as a separate
+                        # system message, which would break the tool_calls contract)
+                        if stuck:
+                            result += "\n\n[System: You appear stuck — same tool called with identical arguments. Try a different approach.]"
 
                         await _log_event(ToolCallDone(
                             id=tool_call.id,
@@ -502,6 +555,12 @@ class AgentLoop:
             # Close browser if it was launched during this session
             if self.browser_manager is not None and self.browser_manager.is_launched:
                 await self.browser_manager.close()
+            # Disconnect MCP servers
+            if self.mcp_manager is not None and self.mcp_manager._connected:
+                try:
+                    await self.mcp_manager.disconnect_all()
+                except Exception as e:
+                    logger.debug(f"MCP disconnect error: {e}")
 
         # Fallback chain: explicit final -> last intermediate text -> generic done
         if not final_content:

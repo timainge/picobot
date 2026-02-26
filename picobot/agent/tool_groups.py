@@ -11,8 +11,9 @@ from picobot.agent.tool_descriptors import ToolGroupDescriptor, parse_tool_group
 class ToolGroupRegistry:
     """Registry for tool group descriptors. Scans tools/ KB topic, resolves schemas."""
 
-    def __init__(self, kb: KnowledgeBase):
+    def __init__(self, kb: KnowledgeBase, mcp_manager: object | None = None):
         self._kb = kb
+        self._mcp_manager = mcp_manager  # MCPClientManager, typed as object to avoid circular import
         self._loaded_groups: dict[str, ToolGroupDescriptor] = {}  # path -> descriptor
         self._scanned = False
 
@@ -70,23 +71,54 @@ class ToolGroupRegistry:
         """Get OpenAI-format tool schemas for a tool group.
 
         Delegates to the appropriate source:
-        - source="mcp" -> needs MCPClientManager (return empty if not available)
-        - source="entry-point" -> load from pip entry point plugins
-        - source="builtin" -> look up in ToolRegistry
-
-        For now, return the tool_names from the descriptor as minimal schemas.
-        Full resolution will be wired in Wave 3 (T7).
+        - source="mcp" -> resolves from MCPClientManager
+        - source="entry-point" -> resolves from pip entry point plugins
+        - source="builtin" -> returns descriptor tool_names as minimal schemas
         """
+        if descriptor.source == "mcp" and descriptor.server and self._mcp_manager is not None:
+            return self._resolve_mcp_schemas(descriptor)
+        elif descriptor.source == "entry-point" and descriptor.package:
+            return self._resolve_entry_point_schemas(descriptor)
+        # Can't resolve real schemas — return empty rather than useless stubs
+        return []
+
+    def _resolve_mcp_schemas(self, descriptor: ToolGroupDescriptor) -> list[dict]:
+        """Resolve real schemas from a connected MCP server."""
+        mgr = self._mcp_manager
+        server = descriptor.server
+        if not hasattr(mgr, "get_tool_definitions") or not hasattr(mgr, "is_connected"):
+            return []
+        if not mgr.is_connected(server):
+            return []
+
+        tool_defs = mgr.get_tool_definitions(server)
         schemas = []
-        for tool_name in descriptor.tool_names:
+        for td in tool_defs:
+            if descriptor.tool_names and td["name"] not in descriptor.tool_names:
+                continue
             schemas.append({
                 "type": "function",
                 "function": {
-                    "name": tool_name,
-                    "description": f"Tool from {descriptor.title}",
-                    "parameters": {"type": "object", "properties": {}},
+                    "name": f"mcp_{server}_{td['name']}",
+                    "description": td.get("description", ""),
+                    "parameters": td.get("inputSchema", {"type": "object", "properties": {}}),
                 },
             })
+        return schemas
+
+    def _resolve_entry_point_schemas(self, descriptor: ToolGroupDescriptor) -> list[dict]:
+        """Resolve real schemas from installed entry-point plugin tools."""
+        from picobot.agent.plugins import discover_tool_plugins
+        plugin_tools = discover_tool_plugins()
+        schemas = []
+        for tool_cls in plugin_tools:
+            try:
+                tool = tool_cls()
+                if descriptor.tool_names and tool.name not in descriptor.tool_names:
+                    continue
+                schemas.append(tool.to_schema())
+            except Exception as e:
+                logger.warning(f"Failed to resolve schema for {tool_cls}: {e}")
         return schemas
 
     def list_summaries(self) -> list[dict]:

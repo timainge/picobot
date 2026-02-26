@@ -51,6 +51,33 @@ app.add_typer(eval_app)
 console = Console()
 EXIT_COMMANDS = {"exit", "quit", "/exit", "/quit", ":q"}
 
+
+def _mcp_config_to_dicts(config) -> tuple[dict | None, dict | None]:
+    """Convert Pydantic MCP config models to plain dicts for MCPClientManager."""
+    if not config.tools.mcp_servers:
+        return None, None
+    server_configs = {}
+    for name, sc in config.tools.mcp_servers.items():
+        d = {}
+        if sc.command:
+            d["command"] = sc.command
+        if sc.args:
+            d["args"] = sc.args
+        if sc.env:
+            d["env"] = sc.env
+        if sc.url:
+            d["url"] = sc.url
+        if sc.headers:
+            d["headers"] = sc.headers
+        server_configs[name] = d
+    sec = config.tools.mcp_security
+    security_config = {
+        "allowed_tools": sec.allowed_tools,
+        "output_max_tokens": sec.output_max_tokens,
+        "hash_tool_descriptions": sec.hash_tool_descriptions,
+    }
+    return server_configs, security_config
+
 # ---------------------------------------------------------------------------
 # CLI input: prompt_toolkit for editing, paste, history, and display
 # ---------------------------------------------------------------------------
@@ -648,6 +675,7 @@ def agent(
         session_id = f"cli:{session_id}"
 
     effective_max_tokens = max_tokens if max_tokens is not None else config.agents.defaults.max_tokens
+    mcp_servers, mcp_security = _mcp_config_to_dicts(config)
 
     agent_loop = AgentLoop(
         provider=provider,
@@ -663,6 +691,9 @@ def agent(
         session_manager=session_mgr,
         token_budget=config.agents.defaults.token_budget,
         max_history_messages=config.agents.defaults.max_history_messages,
+        mcp_server_configs=mcp_servers,
+        mcp_security_config=mcp_security,
+        plugins_disabled=config.plugins.disabled,
     )
 
     on_event = _make_event_handler(show_tools, stream)
@@ -827,6 +858,7 @@ def serve(
         config.workspace_path,
         max_history_messages=config.agents.defaults.max_history_messages,
     )
+    mcp_servers, mcp_security = _mcp_config_to_dicts(config)
 
     agent_loop = AgentLoop(
         provider=provider,
@@ -842,6 +874,9 @@ def serve(
         session_manager=session_mgr,
         token_budget=config.agents.defaults.token_budget,
         max_history_messages=config.agents.defaults.max_history_messages,
+        mcp_server_configs=mcp_servers,
+        mcp_security_config=mcp_security,
+        plugins_disabled=config.plugins.disabled,
     )
 
     kb = KnowledgeBase(workspace=config.workspace_path)
@@ -1026,6 +1061,7 @@ async def _daemon_main(shutdown_event: asyncio.Event, serve_opts: dict | None = 
             config.workspace_path,
             max_history_messages=config.agents.defaults.max_history_messages,
         )
+        mcp_servers, mcp_security = _mcp_config_to_dicts(config)
         agent_loop = AgentLoop(
             provider=provider,
             workspace=config.workspace_path,
@@ -1040,6 +1076,9 @@ async def _daemon_main(shutdown_event: asyncio.Event, serve_opts: dict | None = 
             session_manager=session_mgr,
             token_budget=config.agents.defaults.token_budget,
             max_history_messages=config.agents.defaults.max_history_messages,
+            mcp_server_configs=mcp_servers,
+            mcp_security_config=mcp_security,
+            plugins_disabled=config.plugins.disabled,
         )
         kb = KnowledgeBase(workspace=config.workspace_path)
         event_bus = EventBus()
