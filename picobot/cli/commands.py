@@ -1605,6 +1605,7 @@ def eval_improve(
     max_tries: int = typer.Option(5, "--max-tries", "-n", help="Maximum improvement iterations"),
     output_dir: str = typer.Option(None, "--output-dir", "-o", help="Output directory (default: results/eval-improve-TIMESTAMP)"),
     auto_accept: bool = typer.Option(False, "--auto-accept", help="Auto-accept improvements without prompting"),
+    model: str = typer.Option("sonnet", "--model", "-m", help="Claude Code model for improvement agent (default: sonnet)"),
 ):
     """Run the eval-and-improve loop with Claude Code as the improvement agent."""
     from picobot.config.loader import load_config
@@ -1627,6 +1628,7 @@ def eval_improve(
         max_tries=max_tries,
         output_dir=Path(output_dir) if output_dir else None,
         auto_accept=auto_accept,
+        model=model,
     )
 
     def on_accept(record) -> bool:

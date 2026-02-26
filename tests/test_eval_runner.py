@@ -20,6 +20,8 @@ def _make_config(model: str = "test-model") -> MagicMock:
     config.agents.defaults.model = model
     config.agents.defaults.max_tokens = 4096
     config.agents.defaults.token_budget = 128000
+    config.tools.web.search.api_key = ""
+    config.tools.web.firecrawl.api_key = ""
     return config
 
 

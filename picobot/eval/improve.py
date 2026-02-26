@@ -6,9 +6,12 @@ git worktree → re-evals → compares → proposes improvements if better.
 
 from __future__ import annotations
 
+import json
 import logging
+import os
 import shutil
 import subprocess
+import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -42,6 +45,7 @@ class EvalImproveLoop:
         output_dir: Path | None = None,
         workspace: Path | None = None,
         auto_accept: bool = False,
+        model: str = "sonnet",
     ):
         self.provider = provider
         self.config = config
@@ -53,6 +57,7 @@ class EvalImproveLoop:
         self.workspace = workspace or Path("~/.picobot/workspace").expanduser()
         self.repo_root = Path(__file__).parent.parent.parent.resolve()
         self.auto_accept = auto_accept
+        self.model = model
 
         self.output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -127,16 +132,22 @@ class EvalImproveLoop:
 
                 # 2d. Invoke Claude Code with eval-improve skill
                 status(f"[iter {try_num}] Claude Code improving...")
-                cc_success = self._invoke_claude_code(diagnosis, worktree_path, ws_dir, try_num=try_num)
+                cc_success = self._invoke_claude_code(
+                    diagnosis, worktree_path, ws_dir,
+                    try_num=try_num, tasks=all_tasks, baseline=current_baseline,
+                )
 
                 if not cc_success:
                     status(f"[iter {try_num}] Claude Code invocation failed, discarding.")
                     no_improvement_streak += 1
                     continue
 
-                # 2e. Re-eval with worktree overlay
-                status(f"[iter {try_num}] Re-evaluating with changes...")
-                candidate_suite = await self._run_eval(workspace_overlay=ws_dir)
+                # 2e. Re-eval with worktree overlay + source code
+                status(f"[iter {try_num}] Re-evaluating with changes (subprocess)...")
+                candidate_suite = await self._run_eval(
+                    workspace_overlay=ws_dir,
+                    worktree_path=worktree_path,
+                )
                 candidate_rate = candidate_suite.summary.get("pass_rate", 0.0)
 
                 self._save_result(candidate_suite, f"candidate-{try_num}.json")
@@ -206,14 +217,82 @@ class EvalImproveLoop:
         self._save_iterations(iterations)
         return iterations
 
-    async def _run_eval(self, workspace_overlay: Path | None = None) -> EvalSuiteResult:
-        """Run the eval suite."""
+    async def _run_eval(self, workspace_overlay: Path | None = None, worktree_path: Path | None = None) -> EvalSuiteResult:
+        """Run the eval suite.
+
+        Args:
+            workspace_overlay: Path to workspace bootstrap file overlay.
+            worktree_path: If set, run eval as a subprocess with this path
+                prepended to PYTHONPATH so modified source code takes effect.
+        """
+        if worktree_path is not None:
+            return self._run_eval_subprocess(workspace_overlay, worktree_path)
+
         runner = EvalRunner(
             provider=self.provider,
             config=self.config,
             workspace_overlay=workspace_overlay,
         )
         return await runner.run(level=self.level, task_id=self.task_id, runs=self.runs)
+
+    def _run_eval_subprocess(self, workspace_overlay: Path | None, worktree_path: Path) -> EvalSuiteResult:
+        """Run eval as a subprocess so worktree source code modifications take effect.
+
+        The subprocess gets PYTHONPATH prepended with the worktree path, so
+        ``import picobot`` resolves to the worktree's modified code rather
+        than the installed editable package.
+        """
+        output_file = self.output_dir / f"_subprocess_result_{int(time.time())}.json"
+
+        cmd = [
+            sys.executable, "-m", "picobot.eval._subprocess_eval",
+            "--output", str(output_file),
+        ]
+        if self.level is not None:
+            cmd.extend(["--level", str(self.level)])
+        if self.task_id is not None:
+            cmd.extend(["--task", self.task_id])
+        if self.runs != 1:
+            cmd.extend(["--runs", str(self.runs)])
+        if workspace_overlay is not None:
+            cmd.extend(["--workspace-overlay", str(workspace_overlay)])
+
+        env = os.environ.copy()
+        # Prepend worktree path so its picobot/ package takes precedence
+        env["PYTHONPATH"] = str(worktree_path) + os.pathsep + env.get("PYTHONPATH", "")
+
+        timeout = 600  # 10 minutes max for subprocess eval
+        try:
+            result = subprocess.run(
+                cmd,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+            )
+
+            if not output_file.exists():
+                logger.error("Subprocess eval produced no output file. stderr: %s", result.stderr[:500])
+                return EvalSuiteResult()
+
+            raw = json.loads(output_file.read_text(encoding="utf-8"))
+
+            if "error" in raw and "results" not in raw:
+                logger.error("Subprocess eval failed: %s", raw["error"])
+                return EvalSuiteResult()
+
+            return EvalSuiteResult.model_validate(raw)
+
+        except subprocess.TimeoutExpired:
+            logger.error("Subprocess eval timed out after %ds", timeout)
+            return EvalSuiteResult()
+        except Exception as exc:
+            logger.error("Subprocess eval error: %s", exc)
+            return EvalSuiteResult()
+        finally:
+            # Clean up temp result file
+            if output_file.exists():
+                output_file.unlink(missing_ok=True)
 
     def _save_result(self, suite: EvalSuiteResult, filename: str) -> None:
         path = self.output_dir / filename
@@ -263,70 +342,87 @@ class EvalImproveLoop:
 
         return ws_dir
 
-    def _invoke_claude_code(self, diagnosis: DiagnosisResult, worktree_path: Path, ws_dir: Path, try_num: int = 0) -> bool:
+    def _invoke_claude_code(
+        self, diagnosis: DiagnosisResult, worktree_path: Path, ws_dir: Path,
+        try_num: int = 0, tasks: list | None = None, baseline: EvalSuiteResult | None = None,
+    ) -> bool:
         """Invoke Claude Code with the eval-improve skill on the worktree.
 
         Returns True if the invocation succeeded (Claude Code exited 0).
         """
+        # Build context sections to front-load into the prompt
         diagnosis_json = diagnosis.model_dump_json(indent=2)
 
-        # Build a target path map so Claude Code knows exactly where to edit
-        ws_rel = _WORKSPACE_DIR  # relative to worktree cwd
+        # Include workspace file contents so the agent doesn't waste turns reading them
+        ws_contents = self._read_workspace_contents(ws_dir)
+
+        # Include eval task definitions for failed tasks
+        task_context = self._build_task_context(diagnosis, tasks, baseline)
+
+        # Build target path map
+        ws_rel = _WORKSPACE_DIR
         target_map = "\n".join(
             f"  - {name} -> {ws_rel}/{name}" for name in self._WORKSPACE_FILES
         )
 
-        prompt = f"""You are running the eval-improve skill for picobot — a ReAct-loop AI agent
-framework with structured knowledge base, tool system, and workspace bootstrap files.
+        prompt = f"""You are improving picobot — a ReAct-loop AI agent framework with structured
+knowledge base, tool system, and workspace bootstrap files.
 
-## Context
+## What picobot is
 
-Before making any changes, understand the system you're improving:
-- picobot is a general-purpose AI agent. Eval tasks test its capabilities across
-  levels (L1=single-tool, L2=multi-step, L3+=complex composition).
-- Workspace files (AGENTS.md, TOOLS.md, etc.) are the agent's persistent instructions —
-  they apply to ALL tasks, not just the failing ones.
-- Tool implementations serve all use cases, not just eval scenarios.
+picobot is a general-purpose AI agent. It has a ReAct loop that processes user
+messages by calling tools (filesystem, shell, web search, knowledge base, etc.)
+and returning a text response. Workspace bootstrap files (AGENTS.md, TOOLS.md,
+SOUL.md, IDENTITY.md, USER.md) are injected into every system prompt as the
+agent's persistent instructions — they apply to ALL tasks and users.
+
+## Failed eval tasks
+
+These eval tasks failed. For each, you see the task instruction, what the agent
+actually did, and what the grader said:
+
+{task_context}
 
 ## Diagnosis
 
+The diagnosis system classified each failure:
+
 {diagnosis_json}
 
-## Instructions
+## Current workspace file contents
 
-Read the eval-improve skill at .claude/skills/eval-improve/SKILL.md for detailed rules.
+These are the files you may need to edit. They are at .eval-workspace/ in your cwd:
 
-CRITICAL — Avoid overfitting:
-- DO NOT add task-specific hacks or hardcoded responses. Fixes must be general-purpose
-  improvements that help the agent across all scenarios.
-- When editing workspace files, think "would this instruction make sense to a human
-  reading it without knowing about the eval task?" If not, reframe it as a general rule.
-- When editing tool code, fix the underlying bug or limitation — don't add special-case
-  logic for specific inputs.
+{ws_contents}
+
+## Rules
+
+Read the eval-improve skill at .claude/skills/eval-improve/SKILL.md for detailed
+target resolution and edit rules.
+
+Key principles:
+- Every fix must be a GENERAL-PURPOSE improvement, not a task-specific hack.
+- When editing workspace docs, write instructions that would make sense to a human
+  who has never seen the eval tasks.
+- When editing tool code, fix the underlying bug — don't add special-case logic.
 - Prefer improving clarity of existing instructions over adding new rules.
+- Make the MINIMUM edit needed. One or two well-placed sentences > a new section.
 
-## Approach
+## File paths
 
-1. Read the target files to understand their current content and purpose.
-2. Read any relevant tool implementations or workspace docs for context.
-3. Make the minimum general-purpose fix that addresses the root cause.
-4. Verify the fix makes sense independent of the specific eval task.
-
-## File path overrides
-
-Workspace bootstrap files are at .eval-workspace/ (not ~/.picobot/workspace/).
+Workspace bootstrap files: .eval-workspace/ (not ~/.picobot/workspace/).
 {target_map}
-Tool implementations are at picobot/agent/tools/ (relative to cwd).
-Eval task definitions are at picobot/eval/tasks/ (relative to cwd).
+Tool implementations: picobot/agent/tools/ (relative to cwd).
 
-Analyze the diagnosis and make targeted fixes to the identified fix_target files.
-After making changes, summarize what you changed."""
+Make targeted fixes, then summarize what you changed."""
 
         try:
             result = subprocess.run(
                 [
                     "claude",
                     "--print",
+                    "--model", self.model,
+                    "--output-format", "json",
                     "--dangerously-skip-permissions",
                     prompt,
                 ],
@@ -336,12 +432,17 @@ After making changes, summarize what you changed."""
                 timeout=300,
             )
 
-            # Save full output for debugging
-            output_file = self.output_dir / f"claude-output-{try_num}.txt"
+            # Save full output for debugging — JSON format includes tool calls
+            output_file = self.output_dir / f"claude-output-{try_num}.json"
             with open(output_file, "w", encoding="utf-8") as f:
-                f.write(f"=== PROMPT ===\n{prompt}\n\n")
-                f.write(f"=== STDOUT ===\n{result.stdout}\n\n")
-                f.write(f"=== STDERR ===\n{result.stderr}\n\n")
+                f.write(result.stdout)
+
+            # Also save prompt and stderr for reference
+            meta_file = self.output_dir / f"claude-meta-{try_num}.txt"
+            with open(meta_file, "w", encoding="utf-8") as f:
+                f.write(f"=== PROMPT ({len(prompt)} chars) ===\n{prompt[:5000]}\n\n")
+                if result.stderr:
+                    f.write(f"=== STDERR ===\n{result.stderr}\n\n")
                 f.write(f"=== EXIT CODE: {result.returncode} ===\n")
 
             if result.returncode != 0:
@@ -357,6 +458,60 @@ After making changes, summarize what you changed."""
         except FileNotFoundError:
             logger.error("'claude' command not found — is Claude Code installed?")
             return False
+
+    def _read_workspace_contents(self, ws_dir: Path) -> str:
+        """Read workspace bootstrap files and format them for the prompt."""
+        sections = []
+        for filename in self._WORKSPACE_FILES:
+            path = ws_dir / filename
+            if path.is_file():
+                content = path.read_text(encoding="utf-8")
+                # Truncate very large files
+                if len(content) > 3000:
+                    content = content[:3000] + "\n... (truncated)"
+                sections.append(f"### {filename}\n```\n{content}\n```")
+            else:
+                sections.append(f"### {filename}\n(file not found)")
+        return "\n\n".join(sections)
+
+    def _build_task_context(
+        self, diagnosis: DiagnosisResult, tasks: list | None, baseline: EvalSuiteResult | None,
+    ) -> str:
+        """Build context about failed eval tasks including instruction, response, and grader output."""
+        if not tasks or not baseline:
+            return "(no task context available)"
+
+        task_map = {t.id: t for t in tasks}
+        result_map = {r.task_id: r for r in baseline.results}
+
+        sections = []
+        for failure in diagnosis.failures:
+            task = task_map.get(failure.task_id)
+            result = result_map.get(failure.task_id)
+            if not task:
+                continue
+
+            lines = [f"### {failure.task_id}: {task.title}"]
+            lines.append(f"**Instruction**: {task.instruction}")
+
+            if result:
+                # Truncate long responses
+                response = result.response
+                if len(response) > 1000:
+                    response = response[:1000] + "\n... (truncated)"
+                lines.append(f"**Agent response**: {response}")
+                lines.append(f"**Grader output**: {result.grader_output}")
+                lines.append(f"**Tool calls**: {result.tool_calls}")
+
+            if failure.tool_trace_summary:
+                trace = failure.tool_trace_summary
+                if len(trace) > 1500:
+                    trace = trace[:1500] + "\n... (truncated)"
+                lines.append(f"**Tool trace**:\n```\n{trace}\n```")
+
+            sections.append("\n".join(lines))
+
+        return "\n\n".join(sections) if sections else "(no failures to show)"
 
     def _get_worktree_changes(self, worktree_path: Path) -> list[dict]:
         """Get list of changed files in the worktree."""

@@ -70,6 +70,7 @@ class EvalRunner:
         if task_id is not None:
             tasks = [t for t in tasks if t.id == task_id]
 
+        tasks.sort(key=lambda t: t.level)
         return tasks
 
     def _setup_workspace(self, task: EvalTask) -> Path:
@@ -157,6 +158,9 @@ class EvalRunner:
             logger.info("Running task %s in %s", task.id, workspace)
 
             defaults = self.config.agents.defaults
+            # Pass tool config so web_search, firecrawl etc. work in eval
+            brave_key = self.config.tools.web.search.api_key or os.environ.get("BRAVE_API_KEY") or None
+            firecrawl_key = self.config.tools.web.firecrawl.api_key or None
             agent_loop = AgentLoop(
                 provider=self.provider,
                 workspace=workspace,
@@ -165,6 +169,8 @@ class EvalRunner:
                 max_tokens=defaults.max_tokens,
                 restrict_to_workspace=False,
                 token_budget=defaults.token_budget,
+                brave_api_key=brave_key,
+                firecrawl_api_key=firecrawl_key,
             )
 
             # Replace ~/workspace references with actual workspace path

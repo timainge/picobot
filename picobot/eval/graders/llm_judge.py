@@ -78,6 +78,66 @@ class LLMJudgeGrader:
             return "\n".join(lines)
         return rubric_ref
 
+    @staticmethod
+    def _parse_judge_json(content: str) -> dict:
+        """Extract the judge's JSON verdict from LLM response.
+
+        Handles code fences, extra text around JSON, and responses where the
+        agent output itself contains JSON (which would confuse naive rfind).
+        """
+        # 1. Try code-fenced JSON blocks first
+        if "```" in content:
+            parts = content.split("```")
+            for part in parts[1:]:
+                cleaned = part.strip()
+                if cleaned.startswith("json"):
+                    cleaned = cleaned[4:]
+                cleaned = cleaned.strip()
+                if cleaned.startswith("{"):
+                    try:
+                        parsed = json.loads(cleaned)
+                        if "verdict" in parsed:
+                            return parsed
+                    except json.JSONDecodeError:
+                        continue
+
+        # 2. Try the whole content as JSON
+        stripped = content.strip()
+        if stripped.startswith("{"):
+            try:
+                return json.loads(stripped)
+            except json.JSONDecodeError:
+                pass
+
+        # 3. Find all { ... } candidates and pick the one with "verdict"
+        # Walk through brace-balanced substrings
+        for i, ch in enumerate(content):
+            if ch != "{":
+                continue
+            depth = 0
+            for j in range(i, len(content)):
+                if content[j] == "{":
+                    depth += 1
+                elif content[j] == "}":
+                    depth -= 1
+                if depth == 0:
+                    candidate = content[i:j + 1]
+                    try:
+                        parsed = json.loads(candidate)
+                        if "verdict" in parsed:
+                            return parsed
+                    except json.JSONDecodeError:
+                        break  # this opening brace didn't work, try next
+                    break
+
+        # 4. Last resort: original rfind approach
+        start = content.find("{")
+        end = content.rfind("}") + 1
+        if start >= 0 and end > start:
+            return json.loads(content[start:end])
+
+        raise json.JSONDecodeError("No valid judge JSON found", content, 0)
+
     def grade(self, task: EvalTask, result: AgentResult, workspace: Path) -> GradeResult:
         """Grade using LLM judge. Runs synchronously via asyncio."""
         import asyncio
@@ -121,24 +181,7 @@ class LLMJudgeGrader:
                 )
 
             content = response.content or ""
-            json_str = content
-            if "```" in content:
-                parts = content.split("```")
-                for part in parts[1:]:
-                    cleaned = part.strip()
-                    if cleaned.startswith("json"):
-                        cleaned = cleaned[4:]
-                    cleaned = cleaned.strip()
-                    if cleaned.startswith("{"):
-                        json_str = cleaned
-                        break
-            elif not content.strip().startswith("{"):
-                start = content.find("{")
-                end = content.rfind("}") + 1
-                if start >= 0 and end > start:
-                    json_str = content[start:end]
-
-            parsed = json.loads(json_str)
+            parsed = self._parse_judge_json(content)
             verdict = parsed.get("verdict", "fail")
             score = parsed.get("score", 0)
             reasoning = parsed.get("reasoning", "No reasoning provided")

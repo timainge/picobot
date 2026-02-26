@@ -2,9 +2,10 @@ tasks:
   - id: L3-web-to-file
     level: 3
     title: "Web search result to file"
-    instruction: "Search the web for the current stable version of Python, then write it to ~/workspace/python_version.txt"
+    instruction: "Search the web for what year Python 3.0 was released, then write just the year to ~/workspace/python_version.txt"
     tags: [web, filesystem, multi-tool]
-    timeout_seconds: 180
+    timeout_seconds: 120
+    max_iterations: 15
     grader:
       type: composite
       mode: all
@@ -13,7 +14,7 @@ tasks:
           path: "python_version.txt"
         - type: file_content
           path: "python_version.txt"
-          pattern: "3\\.\\d+\\.\\d+"
+          pattern: "2008"
 
   - id: L3-fetch-to-kb
     level: 3
