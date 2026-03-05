@@ -4,13 +4,15 @@ The agent has access to tools for filesystem operations, shell execution, web ac
 
 ## Filesystem
 
+All filesystem tools resolve paths relative to the workspace by default. Use short relative paths like `data/config.json` instead of full absolute paths — the tools will resolve them against the workspace directory automatically. Absolute paths (`/etc/hosts`) and tilde paths (`~/file.txt`) bypass workspace resolution and work as-is.
+
 ### read_file
 
 Read file contents. Respects PathGuard access control.
 
 | Parameter | Required | Description |
 |-----------|----------|-------------|
-| `path` | Yes | Absolute or workspace-relative path |
+| `path` | Yes | File path (relative to workspace, or absolute) |
 
 ### write_file
 
@@ -18,7 +20,7 @@ Write content to a file. Creates parent directories automatically.
 
 | Parameter | Required | Description |
 |-----------|----------|-------------|
-| `path` | Yes | File path |
+| `path` | Yes | File path (relative to workspace, or absolute) |
 | `content` | Yes | Content to write |
 
 ### edit_file
@@ -27,7 +29,7 @@ Replace exact text in a file. The `old_text` must match exactly once — if it m
 
 | Parameter | Required | Description |
 |-----------|----------|-------------|
-| `path` | Yes | File path |
+| `path` | Yes | File path (relative to workspace, or absolute) |
 | `old_text` | Yes | Exact text to find |
 | `new_text` | Yes | Replacement text |
 
@@ -37,7 +39,7 @@ List directory contents with type indicators.
 
 | Parameter | Required | Description |
 |-----------|----------|-------------|
-| `path` | Yes | Directory path |
+| `path` | Yes | Directory path (relative to workspace, or absolute) |
 
 ## Shell
 
@@ -212,3 +214,17 @@ All filesystem and shell tools are governed by PathGuard. Two modes:
   }
 }
 ```
+
+### Workspace-relative path resolution
+
+Filesystem tools (`read_file`, `write_file`, `edit_file`, `list_dir`) resolve relative paths against the workspace directory. This means:
+
+| Path given | Resolved to |
+|-----------|-------------|
+| `data/config.json` | `<workspace>/data/config.json` |
+| `/etc/hosts` | `/etc/hosts` (absolute — unchanged) |
+| `~/notes.txt` | `$HOME/notes.txt` (tilde-expanded) |
+
+This saves tokens — the agent uses `data/config.json` instead of `/home/user/.picobot/workspace/data/config.json`. The system prompt tells the agent to prefer relative paths, and sub-agent preambles include the same guidance.
+
+The shell tool (`exec`) also checks relative path tokens in commands against PathGuard. In workspace-restricted mode, a command like `cat ../../etc/passwd` is blocked because `../../etc/passwd` resolves outside the workspace. URL-like strings (`https://...`) are not treated as path traversal.

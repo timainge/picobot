@@ -13,6 +13,7 @@ A lightweight AI agent research platform. Small enough to understand (~6k lines)
 - [Knowledge Base](knowledge-base.md) — persistent memory with topics, search, sync
 - [Skills](skills.md) — behavioral instructions, self-improvement pipeline, a11y, test automation
 - [Sub-agents](sub-agents.md) — background task execution, depth tracking, context anchoring
+- [Sub-agents Guide](sub-agents-guide.md) — practical guide to writing good sub-agent tasks
 - [Workspace](workspace.md) — identity, personality, behavioral templates, TODO tracking
 
 ## Operations

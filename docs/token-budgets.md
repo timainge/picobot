@@ -1,7 +1,7 @@
 # Token Tracking & Budget Management
 
-**Status**: Spec (not yet implemented)
-**Date**: 2026-02-25
+**Status**: Layer 1 implemented, Layers 2-3 spec
+**Date**: 2026-02-25 (spec), 2026-03-03 (Layer 1 implemented)
 
 ---
 
@@ -31,14 +31,19 @@ This blocks three things:
 | `ToolCallLogger.write_session_end()` includes token summary | `workspace/tracker.py:82-96` | Writes zeros (no data fed in) |
 | `TokenBudget` soft compression at 80% of context window | `agent/budget.py:40-47` | Working, but uses chars/4 heuristic |
 
-### What's broken
+### What's fixed (Layer 1 — implemented 2026-03-03)
+
+| Fix | Location | Details |
+|-----|----------|---------|
+| `process_direct()` calls `record_turn_usage()` after each LLM call | `agent/loop.py:493` | Token data flows to logger |
+| `process_direct()` returns `AgentResult` with full metrics | `agent/result.py` + `agent/loop.py:632` | Callers get tokens, cost, iterations, elapsed time |
+| Sub-agent tokens tracked and accumulated | `agent/subagent.py` `_subagent_tokens` | Included in `AgentResult.total_tokens` and exposed via `.subagent_tokens` |
+
+### What's still open
 
 | Gap | Location | Impact |
 |-----|----------|--------|
-| `process_direct()` never calls `record_turn_usage()` | `agent/loop.py:399` (after `_call_llm`) | All token data lost |
-| `process_direct()` returns `str`, not metrics | `agent/loop.py:327` | Callers blind to cost |
 | `TokenBudget` ignores real token counts from API | `agent/budget.py:19-38` | Compression based on guess, not reality |
-| Sub-agents have no token tracking at all | `agent/subagent.py:139-175` | No visibility into sub-agent cost |
 | Streaming responses don't capture usage | `agent/loop.py` `_call_llm_stream` path | Tokens unavailable in stream mode |
 | No per-task or per-agent budget limits | — | Can't constrain resource use |
 
@@ -52,37 +57,29 @@ Three layers, each building on the previous.
 
 Connect the existing plumbing so token data flows from LLM responses through to the log and callers.
 
-#### 1a. Record turn usage in the loop
+#### 1a. Record turn usage in the loop — DONE
 
-After each `_call_llm()` / `_call_llm_stream()` in `process_direct()`, call `record_turn_usage()`:
+Implemented at `agent/loop.py:493`. After each `_call_llm()` call, `record_turn_usage()` feeds real token counts to the logger:
 
 ```python
-response = await self._call_llm(messages, ...)
+response = await self._call_llm(messages, _log_event if on_event else None)
 tc_logger.record_turn_usage(
-    response.prompt_tokens,
-    response.completion_tokens,
-    response.total_tokens,
-    response.cost_usd,
+    response.prompt_tokens, response.completion_tokens,
+    response.total_tokens, response.cost_usd,
 )
 ```
 
-This is ~4 lines. The logger already accumulates totals and writes JSONL.
+**Streaming gap**: `_call_llm_stream()` still returns zero tokens. Options remain:
+- **Option B (recommended)**: Parse the final stream chunk for usage data (LiteLLM `stream_options={"include_usage": True}`). Zero overhead, provider-dependent.
+- **Option C (fallback)**: Fall back to chars/4 estimate for streamed responses.
 
-For streaming: LiteLLM provides usage in the final chunk for some providers. `_call_llm_stream()` currently returns an `LLMResponse` with zero tokens (line 315-320). Options:
-- **Option A**: After stream completes, make a lightweight token-counting call. Adds latency and cost — not worth it.
-- **Option B**: Parse the final stream chunk for usage data (LiteLLM `stream_options={"include_usage": True}`). Zero overhead, provider-dependent.
-- **Option C**: Fall back to chars/4 estimate for streamed responses. Always available, rough.
+#### 1b. Enrich `process_direct()` return type — DONE
 
-Recommend **Option B with C as fallback**. Set `stream_options={"include_usage": True}` in the streaming call, parse the final chunk, fall back to estimate if the provider doesn't include it.
-
-#### 1b. Enrich `process_direct()` return type
-
-Replace `-> str` with a result dataclass:
+Implemented at `agent/result.py`. `process_direct()` returns `AgentResult`:
 
 ```python
 @dataclass
 class AgentResult:
-    """Result from process_direct()."""
     response: str
     prompt_tokens: int = 0
     completion_tokens: int = 0
@@ -92,15 +89,11 @@ class AgentResult:
     failed_tool_calls: int = 0
     iterations: int = 0
     elapsed_seconds: float = 0.0
-
-    def __str__(self) -> str:
-        """Backwards compatibility: str(result) returns the response text."""
-        return self.response
+    tool_call_log: list[dict] = field(default_factory=list)
+    subagent_tokens: int = 0
 ```
 
-The `__str__` method means existing callers that do `print(result)` or string concatenation keep working. Callers that need metrics access them as attributes.
-
-Populate from `tc_logger.session_totals()` + a wall-clock timer at the end of `process_direct()`.
+`__str__` returns `self.response` for backwards compatibility. Populated from `tc_logger.session_totals()` + wall-clock timer + `subagents._subagent_tokens` at the end of `process_direct()` (`loop.py:630-643`).
 
 #### 1c. Feed real counts into TokenBudget
 
@@ -201,9 +194,11 @@ if self.budget_config.max_tokens and totals["total_tokens"] > self.budget_config
 
 Same pattern for `max_cost_usd`.
 
-#### 3c. Sub-agent budgets
+#### 3c. Sub-agent budgets — PARTIALLY DONE
 
-Sub-agents currently have no token awareness. Changes:
+**Token tracking (done):** Sub-agent `provider.chat()` responses are accumulated in `SubagentManager._subagent_tokens`. This total is added to `AgentResult.total_tokens` and exposed separately via `AgentResult.subagent_tokens`. The eval runner and CLI get honest totals including sub-agent work.
+
+**Budget enforcement (not yet done):**
 
 1. Pass a `BudgetConfig` to `SubagentManager.spawn()` — caller specifies per-task limits
 2. Inside `_run_subagent()`, create a local `ToolCallLogger` and check budget after each LLM call
@@ -211,7 +206,7 @@ Sub-agents currently have no token awareness. Changes:
 4. Surface sub-agent cost in the registry entry so parent sees what each sub-agent spent
 
 ```python
-# In SubagentRegistry entry (after completion):
+# Future: per-sub-agent cost in registry entry
 {
     "id": "abc123",
     "status": "completed",
@@ -232,32 +227,31 @@ The eval runner uses budgets differently from interactive sessions:
 
 ## Implementation Order
 
-| Step | Layer | Effort | Blocks |
+| Step | Layer | Effort | Status |
 |------|-------|--------|--------|
-| Wire `record_turn_usage()` in loop | 1a | ~10 lines | Everything |
-| `AgentResult` return type | 1b | ~50 lines + caller updates | Eval framework metrics |
-| Streaming token capture | 1a | ~20 lines | Accurate stream metrics |
-| Real counts in `TokenBudget` | 1c | ~15 lines | Better compression |
-| Session summary on exit | 2a | ~15 lines | — |
-| Cost CLI command | 2c | ~100 lines | — |
-| `BudgetConfig` in schema | 3a | ~20 lines | Budget enforcement |
-| Budget checking in loop | 3b | ~30 lines | — |
-| Sub-agent budget tracking | 3c | ~60 lines | Sub-agent cost visibility |
-| Sub-agent budget enforcement | 3c | ~30 lines | — |
+| Wire `record_turn_usage()` in loop | 1a | ~10 lines | **Done** |
+| `AgentResult` return type | 1b | ~50 lines + caller updates | **Done** |
+| Sub-agent token tracking | 3c | ~20 lines | **Done** |
+| Streaming token capture | 1a | ~20 lines | Open |
+| Real counts in `TokenBudget` | 1c | ~15 lines | Open |
+| Session summary on exit | 2a | ~15 lines | Open |
+| Cost CLI command | 2c | ~100 lines | Open |
+| `BudgetConfig` in schema | 3a | ~20 lines | Open |
+| Budget checking in loop | 3b | ~30 lines | Open |
+| Sub-agent budget enforcement | 3c | ~30 lines | Open |
 
-Layer 1 (1a + 1b) is the critical path. Everything else is incremental.
+Layer 1 (1a + 1b) is done. Sub-agent token tracking (3c partial) is done. Remaining items are incremental.
 
 ---
 
 ## Callers Affected by `AgentResult` Change
 
-| Caller | File | Current usage | Migration |
-|--------|------|---------------|-----------|
+| Caller | File | Usage | Status |
+|--------|------|-------|--------|
 | CLI `agent` command | `cli/commands.py` | `print(result)` | Works via `__str__` |
 | CLI `message` flag | `cli/commands.py` | `print(result)` | Works via `__str__` |
-| Daemon message handler | `daemon/server.py` | Returns `result` as string | Use `str(result)` or access `.response` |
-| Sub-agent result storage | `agent/subagent.py:174` | `final_result = response.content` | No change (sub-agent calls provider directly, not `process_direct`) |
-| Session history save | `agent/loop.py:500` | `session.add_message("assistant", final_content)` | Use `final_content` (local var, not the return value) |
-| **Eval runner** (new) | `eval/runner.py` | Will access all fields | Primary consumer of metrics |
+| Daemon message handler | `daemon/server.py` | Returns `result` as string | Works via `__str__` |
+| Sub-agent result storage | `agent/subagent.py` | Calls `provider.chat()` directly | N/A (doesn't use `process_direct`) |
+| Eval runner | `eval/runner.py` | Accesses all metric fields | Primary consumer — `total_tokens`, `iterations`, `elapsed_seconds`, `subagent_tokens` |
 
-The `__str__` fallback means no caller breaks. Only the eval runner (new code) needs to access the metric fields.
+The `__str__` fallback means no caller broke during the migration. The eval runner is the primary consumer of metrics.

@@ -14,22 +14,11 @@
 | 5 | JSON channel (NDJSON stdin/stdout protocol) | 2026-02-21 |
 | 6 | Foundation (daemon, browser, TUI dashboard, observability, depth tracking) | 2026-02-21 |
 | 7 | Application skills (a11y, test automation, KB sync, web dashboard) | 2026-02-21 |
+| 8 | Core extensibility (MCP, plugins, eval, token tracking, sub-agent supervision) | 2026-03-03 |
+
+Phase 8 delivered: MCP client with FastMCP (stdio + streamable HTTP, Claude Desktop-compatible config, tool allowlisting, description hashing), entry-point plugin discovery (`picobot.tools`), tool group registry with dynamic tool search, eval framework (26 tasks across 6 levels, 7 grader types, 100% pass rate), `AgentResult` with full token/cost metrics, sub-agent token tracking, sub-agent supervision model (stop hook, message queue, overdue nudges, enriched status checks, cancel, restrict tools, efficiency preamble), `expected_duration`/`timeout` on spawn. OTel and ToolRegistry composition deferred to Phase 9.
 
 ## Upcoming
-
-### Phase 8: Core Extensibility
-
-MCP, plugins, OTel, and eval — the foundational infrastructure that unblocks everything else. Research reports in `docs/research/` informed all decisions below.
-
-- **MCP client** (~300-500 LOC) — Use [FastMCP](https://github.com/jlowin/fastmcp) directly (independent package, no framework dependency). Stdio + Streamable HTTP transports. Claude Desktop-compatible JSON config with env var expansion. Tool allowlisting per server. Security: tool description hashing, output size limits, per-server isolation. Guard behind `MCP_AVAILABLE` sentinel like browser tool. See [research/mcp-support](research/mcp-support/report.md).
-
-- **Plugin system** (~50-100 LOC for MVP) — Python entry points (`importlib.metadata.entry_points(group="picobot.tools")`) for tool discovery. Extract firecrawl and a11y tools to separate pip packages (`picobot-firecrawl`, `picobot-a11y`). Add `plugins.disabled` list to config schema. No marketplace, no custom manifest — PyPI is the registry, `uv pip install` is the installer. See [research/plugin-system](research/plugin-system/report.md).
-
-- **ToolRegistry composition** (~150-200 LOC) — Port PydanticAI's toolset design patterns (not the framework itself): `ToolRegistry.filtered(predicate)` for context-aware tool selection, `.prefixed(prefix)` for MCP namespace collision avoidance, `.with_approval(check)` for destructive tool gates. See [research/framework-adoption](research/framework-adoption/report.md).
-
-- **OpenTelemetry instrumentation** (~250-350 LOC) — Native implementation following GenAI Semantic Conventions v1.37.0 (same attributes PydanticAI uses). Custom `SQLiteSpanExporter` (~50 LOC) writing to `~/.picobot/data/traces/traces.db`. Span tree: session > iteration > llm_call / tool_call. Sub-agent correlation via span links (same trace ID, not parent-child). Optional dependency (`picobot[tracing]`). Guard behind `OTEL_AVAILABLE` sentinel. See [research/opentelemetry](research/opentelemetry/report.md).
-
-- **Eval framework** — 30-task suite across 6 difficulty levels (L1: single-step 90%+ → L6: sub-agent coordination 5-15%). 8 task patterns: factual lookup, multi-source aggregation, file transformation, shell pipeline, research report, KB CRUD, error recovery, sub-agent delegation. 7 grader types including LLM-as-judge with rubric. Metrics: success rate, tokens, tool calls, elapsed time, cost. CI integration: L1-3 on every PR (~$2-5), full suite on merge to main. See [research/eval-framework](research/eval-framework/report.md).
 
 ### Phase 9: Capabilities
 

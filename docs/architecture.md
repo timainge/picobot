@@ -68,12 +68,19 @@ Budget management compresses history when token estimate exceeds 80% of budget. 
 ## Sub-agents
 
 The agent can spawn background sub-agents via the `spawn` tool. Each sub-agent gets:
-- Isolated tool registry (core tools only, no cron/spawn at max depth)
-- Cut-down system prompt (identity + bootstrap + KB + skills, no TODO)
+- Lean core tool set (read/write/edit/list/exec) — extras opt-in via `tools` param
+- Efficiency-focused system prompt (combine shell ops, minimize LLM round-trips)
 - Depth tracking (configurable max, default 2) to prevent infinite recursion
 - TODO.md anchoring so spawned tasks survive context truncation
 
-Results are tracked in `registry.json` and delivered to the parent on the next `process_direct()` call.
+Supervision model:
+- **Result delivery**: In-loop message queue (drained each ReAct iteration) + cross-session registry
+- **Stop hook**: Prevents premature loop exit when sub-agents are running
+- **Waiting**: `wait_for_subagents` blocks via `asyncio.wait` at zero token cost
+- **Monitoring**: `check_subagents` shows live state (iteration, tool calls, files written)
+- **Intervention**: `check_subagents(action="cancel")` kills stuck sub-agents
+- **Timers**: `expected_duration` triggers overdue nudge, `timeout` triggers hard cancel
+- **Token tracking**: Sub-agent tokens accumulated and included in `AgentResult.total_tokens`
 
 ## Knowledge Base
 
@@ -103,6 +110,19 @@ Structured topic tree (`self/`, `user/`, `projects/`, `domains/`, `journal/`) wi
 | `cron` | Schedule: add, list, remove |
 | `spawn` | Launch background sub-agent (depth-aware) |
 | `check_subagents` | List/check sub-agent status |
+
+## Workspace-Relative Paths
+
+Filesystem tools resolve relative paths against the workspace directory instead of `os.getcwd()`. This means the agent can use `data/config.json` instead of the full absolute path, saving tokens and reducing errors when the workspace is a long temp directory (e.g. during eval runs).
+
+The resolution logic lives in `_resolve_path()` in `filesystem.py`:
+- Relative path + workspace set → resolve against workspace
+- Absolute path (`/...`) → use as-is
+- Tilde path (`~/...`) → expand then resolve
+
+The workspace is passed to all four filesystem tool constructors in both `loop.py` (`_register_default_tools`) and `subagent.py` (`_run_subagent`). The system prompt (`context.py`) and sub-agent preambles tell the LLM to prefer relative paths.
+
+The shell tool's `_guard_command()` also resolves relative path tokens in commands against the working directory and checks them via PathGuard, preventing path traversal escapes like `../../etc/passwd` in workspace-restricted mode.
 
 ## Dashboards
 
