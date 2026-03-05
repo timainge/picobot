@@ -3,6 +3,7 @@
 import asyncio
 import json
 import re
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -30,7 +31,8 @@ class SubagentManager:
     Manages background subagent execution.
 
     Subagents run in the background with isolated context and focused tools.
-    Results are tracked in a persistent registry and delivered to the parent on next turn.
+    Results are tracked in a persistent registry and delivered to the parent
+    via an in-memory message queue (intra-loop) and file registry (cross-session).
     """
 
     def __init__(
@@ -62,7 +64,28 @@ class SubagentManager:
         self._session_key: str = "cli:direct"
         self.on_complete: Callable[[str, str], None] | None = None  # (label, result) callback
 
-    async def spawn(self, task: str, label: str | None = None, depth: int = 1) -> str:
+        # In-memory message queue: drained by the parent's ReAct loop each iteration
+        self._message_queue: list[str] = []
+
+        # Live state tracking: tool call logs, iteration counts, last activity
+        # Keyed by task_id
+        self._live_state: dict[str, dict] = {}
+
+        # Timers for overdue nudges and hard timeouts
+        self._timers: dict[str, list[asyncio.TimerHandle]] = {}
+
+        # Token usage accumulator across all sub-agent runs
+        self._subagent_tokens: int = 0
+
+    async def spawn(
+        self,
+        task: str,
+        label: str | None = None,
+        depth: int = 1,
+        expected_duration: int | None = None,
+        timeout: int | None = None,
+        extra_tools: list[str] | None = None,
+    ) -> str:
         """Spawn a subagent to execute a task in the background."""
         task_id = str(uuid.uuid4())[:8]
         display_label = label or task[:30] + ("..." if len(task) > 30 else "")
@@ -72,14 +95,94 @@ class SubagentManager:
         # Anchor the sub-agent in TODO.md
         self._add_todo_anchor(task_id, display_label)
 
+        # Initialize live state tracking
+        self._live_state[task_id] = {
+            "iteration": 0,
+            "max_iterations": 15,
+            "tool_calls": [],
+            "files_written": [],
+            "last_activity": time.monotonic(),
+            "spawned_mono": time.monotonic(),
+        }
+
         bg_task = asyncio.create_task(
-            self._run_subagent(task_id, task, display_label, depth)
+            self._run_subagent(task_id, task, display_label, depth, extra_tools=extra_tools)
         )
         self._running_tasks[task_id] = bg_task
         bg_task.add_done_callback(lambda _: self._running_tasks.pop(task_id, None))
 
+        # Set up timers
+        loop = asyncio.get_event_loop()
+        timers: list[asyncio.TimerHandle] = []
+
+        if expected_duration is not None:
+            handle = loop.call_later(
+                expected_duration,
+                self._nudge_overdue,
+                task_id, display_label, expected_duration,
+            )
+            timers.append(handle)
+
+        if timeout is not None:
+            handle = loop.call_later(
+                timeout,
+                lambda tid=task_id, lbl=display_label: asyncio.ensure_future(
+                    self._hard_timeout(tid, lbl, timeout)
+                ),
+            )
+            timers.append(handle)
+
+        if timers:
+            self._timers[task_id] = timers
+
         logger.info(f"Spawned subagent [{task_id}] at depth {depth}: {display_label}")
-        return f"Subagent [{display_label}] started (id: {task_id}, depth: {depth}). Results will be delivered on your next turn."
+
+        parts = [f"Subagent [{display_label}] started (id: {task_id})."]
+        parts.append("Continue with your own work now.")
+        if expected_duration:
+            parts.append(f"Expected to complete in ~{expected_duration}s.")
+        if timeout:
+            parts.append(f"Hard timeout at {timeout}s.")
+        parts.append("When you need results, call wait_for_subagents (zero token cost). Do not poll with check_subagents — wait is cheaper.")
+        return " ".join(parts)
+
+    def drain_message_queue(self) -> list[str]:
+        """Drain and return all pending messages. Called by the ReAct loop."""
+        if not self._message_queue:
+            return []
+        messages = list(self._message_queue)
+        self._message_queue.clear()
+        return messages
+
+    def get_live_state(self, task_id: str) -> dict | None:
+        """Get live state for a sub-agent (iteration, tool calls, etc)."""
+        return self._live_state.get(task_id)
+
+    def _nudge_overdue(self, task_id: str, label: str, expected_duration: int) -> None:
+        """Push an overdue nudge to the message queue."""
+        # Only nudge if still running
+        if task_id not in self._running_tasks:
+            return
+        state = self._live_state.get(task_id, {})
+        iteration = state.get("iteration", "?")
+        max_iter = state.get("max_iterations", "?")
+        elapsed = round(time.monotonic() - state.get("spawned_mono", time.monotonic()))
+        self._message_queue.append(
+            f"[System: Sub-agent \"{label}\" ({task_id}) expected to complete in ~{expected_duration}s "
+            f"but is still running ({elapsed}s elapsed, iteration {iteration}/{max_iter}). "
+            f"Use check_subagents to inspect progress, wait_for_subagents to block, or cancel if stuck.]"
+        )
+        logger.info(f"Overdue nudge for subagent [{task_id}] after {expected_duration}s")
+
+    async def _hard_timeout(self, task_id: str, label: str, timeout: int) -> None:
+        """Cancel a sub-agent that exceeded its hard timeout."""
+        if task_id not in self._running_tasks:
+            return
+        logger.warning(f"Hard timeout for subagent [{task_id}] after {timeout}s")
+        self.cancel(task_id)
+        self._message_queue.append(
+            f"[System: Sub-agent \"{label}\" ({task_id}) timed out after {timeout}s and was cancelled.]"
+        )
 
     async def wait_all(self, timeout: float = 300) -> None:
         """Wait for all running sub-agents to complete (or timeout)."""
@@ -91,10 +194,17 @@ class SubagentManager:
         except Exception:
             logger.debug("Error waiting for sub-agents")
 
-    async def _run_subagent(self, task_id: str, task: str, label: str, depth: int) -> None:
+    # Tools that are always registered for sub-agents (core set)
+    _CORE_TOOLS = {"read_file", "write_file", "edit_file", "list_dir", "exec"}
+    # Optional tools that can be requested via extra_tools param
+    _OPTIONAL_TOOLS = {"web_search", "web_fetch", "kb", "tool_search", "browser", "spawn"}
+
+    async def _run_subagent(self, task_id: str, task: str, label: str, depth: int, extra_tools: list[str] | None = None) -> None:
         """Execute the subagent task."""
         logger.info(f"Subagent [{task_id}] starting: {label}")
         browser_manager = None
+        state = self._live_state.get(task_id, {})
+        requested_extras = set(extra_tools) if extra_tools else set()
 
         try:
             guard = PathGuard(
@@ -104,36 +214,40 @@ class SubagentManager:
                 block_paths=self.block_paths,
             )
             tools = ToolRegistry()
-            tools.register(ReadFileTool(guard=guard))
-            tools.register(WriteFileTool(guard=guard))
-            tools.register(EditFileTool(guard=guard))
-            tools.register(ListDirTool(guard=guard))
+            # Core tools — always registered
+            tools.register(ReadFileTool(guard=guard, workspace=self.workspace))
+            tools.register(WriteFileTool(guard=guard, workspace=self.workspace))
+            tools.register(EditFileTool(guard=guard, workspace=self.workspace))
+            tools.register(ListDirTool(guard=guard, workspace=self.workspace))
             tools.register(ExecTool(
                 working_dir=str(self.workspace),
                 timeout=self.exec_config.timeout,
                 path_guard=guard,
             ))
-            tools.register(WebSearchTool(api_key=self.brave_api_key))
-            tools.register(WebFetchTool())
-            tools.register(KBTool(workspace=self.workspace))
 
-            # Tool search — sub-agents get their own registry (loaded tools stay local)
-            # but share the parent's MCP connections
-            kb = KnowledgeBase(workspace=self.workspace)
-            tg_registry = ToolGroupRegistry(kb, mcp_manager=self.mcp_manager)
-            tools.register(ToolSearchTool(
-                tool_group_registry=tg_registry,
-                tool_registry=tools,  # sub-agent's own registry, not parent's
-                mcp_manager=self.mcp_manager,
-            ))
+            # Optional tools — only registered if explicitly requested
+            if "web_search" in requested_extras:
+                tools.register(WebSearchTool(api_key=self.brave_api_key))
+            if "web_fetch" in requested_extras:
+                tools.register(WebFetchTool())
+            if "kb" in requested_extras:
+                tools.register(KBTool(workspace=self.workspace))
+            if "tool_search" in requested_extras:
+                kb = KnowledgeBase(workspace=self.workspace)
+                tg_registry = ToolGroupRegistry(kb, mcp_manager=self.mcp_manager)
+                tools.register(ToolSearchTool(
+                    tool_group_registry=tg_registry,
+                    tool_registry=tools,
+                    mcp_manager=self.mcp_manager,
+                ))
 
-            if PLAYWRIGHT_AVAILABLE:
+            if "browser" in requested_extras and PLAYWRIGHT_AVAILABLE:
                 from picobot.agent.tools.browser import BrowserManager, BrowserTool
                 browser_manager = BrowserManager()
                 tools.register(BrowserTool(browser_manager))
 
-            # Sub-agents at depth < max_depth get the spawn tool (can nest further)
-            if depth < self.max_depth:
+            # Sub-agents at depth < max_depth get the spawn tool if requested
+            if "spawn" in requested_extras and depth < self.max_depth:
                 from picobot.agent.tools.spawn import SpawnTool
                 tools.register(SpawnTool(
                     manager=self,
@@ -148,16 +262,21 @@ class SubagentManager:
             ]
 
             max_iterations = 15
+            state["max_iterations"] = max_iterations
             iteration = 0
             final_result: str | None = None
 
             while iteration < max_iterations:
                 iteration += 1
+                state["iteration"] = iteration
+                state["last_activity"] = time.monotonic()
+
                 response = await self.provider.chat(
                     messages=messages,
                     tools=tools.get_definitions(),
                     model=self.model,
                 )
+                self._subagent_tokens += response.total_tokens
 
                 if response.has_tool_calls:
                     tool_call_dicts = [
@@ -179,6 +298,23 @@ class SubagentManager:
 
                     for tool_call in response.tool_calls:
                         result = await tools.execute(tool_call.name, tool_call.arguments)
+                        state["last_activity"] = time.monotonic()
+
+                        # Track tool call in live state
+                        args_summary = json.dumps(tool_call.arguments, ensure_ascii=False)[:200]
+                        result_summary = (result or "")[:300]
+                        state["tool_calls"].append({
+                            "tool": tool_call.name,
+                            "args": args_summary,
+                            "result": result_summary,
+                        })
+
+                        # Track files written
+                        if tool_call.name == "write_file" and "path" in tool_call.arguments:
+                            path = tool_call.arguments["path"]
+                            if path not in state["files_written"]:
+                                state["files_written"].append(path)
+
                         messages.append({
                             "role": "tool",
                             "tool_call_id": tool_call.id,
@@ -196,45 +332,64 @@ class SubagentManager:
             self._update_todo_anchor(task_id, label, "completed", final_result)
             logger.info(f"Subagent [{task_id}] completed: {final_result[:200]}")
 
+            # Push completion to message queue for in-loop delivery
+            self._message_queue.append(
+                f"[Sub-agent \"{label}\" ({task_id}) completed]\n{final_result[:1000]}"
+            )
+
             if self.on_complete:
                 self.on_complete(label, final_result)
 
+        except asyncio.CancelledError:
+            # Cancelled by supervisor — registry already updated in cancel()
+            logger.info(f"Subagent [{task_id}] was cancelled")
         except Exception as e:
             self.registry.fail(task_id, str(e))
             self._update_todo_anchor(task_id, label, "failed", str(e))
             logger.error(f"Subagent [{task_id}] failed: {e}")
+
+            # Push failure to message queue
+            self._message_queue.append(
+                f"[Sub-agent \"{label}\" ({task_id}) failed]\nError: {str(e)[:500]}"
+            )
         finally:
             if browser_manager is not None and browser_manager.is_launched:
                 await browser_manager.close()
+            # Cancel any pending timers
+            for handle in self._timers.pop(task_id, []):
+                handle.cancel()
 
     _SUBAGENT_PREAMBLE = """# Sub-agent Mode
 
-You are a sub-agent spawned by a parent picobot agent to complete a focused task. You have the same tools and capabilities as the parent agent, with these constraints:
+You are a sub-agent spawned to complete a focused task. Follow these rules:
 
 - Stay focused on your assigned task — do not start unrelated work
-- Do not schedule cron jobs or modify heartbeat tasks
-- When done, provide a clear, concise summary of what you accomplished and any issues encountered
-- Store important findings in the knowledge base (topic: projects or domains as appropriate)"""
+- Be efficient: combine operations into single shell commands when possible (e.g. use a bash for-loop instead of multiple exec calls with sleep)
+- Minimize LLM round-trips — each tool call costs tokens. Plan your approach, then execute with minimal steps
+- File paths are relative to the workspace — use "file.txt" not the full absolute path
+- When done, provide a clear, concise summary of what you accomplished"""
 
     _SUBAGENT_PREAMBLE_LEAF = """# Sub-agent Mode (depth {depth}/{max_depth})
 
-You are a sub-agent spawned by a parent picobot agent to complete a focused task. You have the same tools and capabilities as the parent agent, with these constraints:
+You are a sub-agent spawned to complete a focused task. Follow these rules:
 
 - Stay focused on your assigned task — do not start unrelated work
-- Do not schedule cron jobs or modify heartbeat tasks
+- Be efficient: combine operations into single shell commands when possible (e.g. use a bash for-loop instead of multiple exec calls with sleep)
+- Minimize LLM round-trips — each tool call costs tokens. Plan your approach, then execute with minimal steps
+- File paths are relative to the workspace — use "file.txt" not the full absolute path
 - Do not spawn further sub-agents (maximum nesting depth reached)
-- When done, provide a clear, concise summary of what you accomplished and any issues encountered
-- Store important findings in the knowledge base (topic: projects or domains as appropriate)"""
+- When done, provide a clear, concise summary of what you accomplished"""
 
     _SUBAGENT_PREAMBLE_WITH_SPAWN = """# Sub-agent Mode (depth {depth}/{max_depth})
 
-You are a sub-agent spawned by a parent picobot agent to complete a focused task. You have the same tools and capabilities as the parent agent, with these constraints:
+You are a sub-agent spawned to complete a focused task. Follow these rules:
 
 - Stay focused on your assigned task — do not start unrelated work
-- Do not schedule cron jobs or modify heartbeat tasks
+- Be efficient: combine operations into single shell commands when possible (e.g. use a bash for-loop instead of multiple exec calls with sleep)
+- Minimize LLM round-trips — each tool call costs tokens. Plan your approach, then execute with minimal steps
+- File paths are relative to the workspace — use "file.txt" not the full absolute path
 - You can spawn further sub-agents if needed (you are at depth {depth} of {max_depth})
-- When done, provide a clear, concise summary of what you accomplished and any issues encountered
-- Store important findings in the knowledge base (topic: projects or domains as appropriate)"""
+- When done, provide a clear, concise summary of what you accomplished"""
 
     def _build_subagent_prompt(self, depth: int = 0) -> str:
         """Build a system prompt for the subagent using ContextBuilder parts."""
@@ -285,6 +440,52 @@ Skills with available="false" need dependencies installed first.
     def get_running_count(self) -> int:
         """Return the number of currently running subagents."""
         return len(self._running_tasks)
+
+    def get_running_summary(self) -> str:
+        """Get a formatted summary of running sub-agents for stop hook."""
+        if not self._running_tasks:
+            return ""
+        entries = self.registry.get_status(self._session_key)
+        lines = []
+        for e in entries:
+            if e["status"] != "running":
+                continue
+            tid = e["id"]
+            state = self._live_state.get(tid, {})
+            iteration = state.get("iteration", "?")
+            max_iter = state.get("max_iterations", "?")
+            elapsed = round(time.monotonic() - state.get("spawned_mono", time.monotonic()))
+            lines.append(f"  - {e['label']} ({tid}): iteration {iteration}/{max_iter}, {elapsed}s elapsed")
+        if not lines:
+            return ""
+        return "\n".join(lines)
+
+    def cancel(self, task_id: str) -> str:
+        """Cancel a running sub-agent by ID."""
+        task = self._running_tasks.get(task_id)
+        if task is None:
+            # Check if it already completed
+            entries = self.registry.get_status()
+            for e in entries:
+                if e["id"] == task_id:
+                    return f"Sub-agent '{task_id}' is not running (status: {e['status']})"
+            return f"Sub-agent '{task_id}' not found"
+
+        task.cancel()
+        self.registry.fail(task_id, "Cancelled by supervisor")
+        # Cancel timers
+        for handle in self._timers.pop(task_id, []):
+            handle.cancel()
+        # Look up label for TODO anchor update
+        entries = self.registry.get_status()
+        label = task_id
+        for e in entries:
+            if e["id"] == task_id:
+                label = e.get("label", task_id)
+                break
+        self._update_todo_anchor(task_id, label, "failed", "Cancelled by supervisor")
+        logger.info(f"Subagent [{task_id}] cancelled by supervisor")
+        return f"Sub-agent '{task_id}' ({label}) cancelled."
 
     # -----------------------------------------------------------------------
     # TODO anchoring: write/update sub-agent entries in workspace/TODO.md

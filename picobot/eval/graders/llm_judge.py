@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from pathlib import Path
 
 import yaml
@@ -18,8 +19,18 @@ JUDGE_SYSTEM_PROMPT = """You are an expert evaluator assessing an AI agent's out
 
 You will be given:
 1. The task instruction the agent was given
-2. The agent's output
-3. A scoring rubric with criteria
+2. The agent's text response
+3. The agent's tool call log (if any) — the actual tools called and their results
+4. Workspace output files (if any) — files the agent wrote to disk
+5. A scoring rubric with criteria
+
+When evaluating tool usage criteria, use the tool call log as ground truth for
+what the agent actually did. The text response alone may not mention every tool
+call.
+
+When evaluating content quality (completeness, accuracy, structure), use the
+workspace output files as the primary evidence if the task required writing to
+a file. The agent's text response may only summarize what was written.
 
 Evaluate the agent's output against each criterion. Think step by step.
 
@@ -38,9 +49,12 @@ Score guide:
 JUDGE_USER_TEMPLATE = """## Task Instruction
 {instruction}
 
-## Agent Output
+## Agent Text Response
 {output}
 
+## Tool Call Log
+{tool_log}
+{workspace_files}
 ## Scoring Rubric
 {rubric_text}
 
@@ -61,6 +75,76 @@ class LLMJudgeGrader:
     @provider.setter
     def provider(self, value):
         self._provider = value
+
+    @staticmethod
+    def _format_tool_log(tool_call_log: list[dict]) -> str:
+        """Format tool call log for the judge prompt."""
+        if not tool_call_log:
+            return "(no tool calls recorded)"
+        lines = []
+        for i, entry in enumerate(tool_call_log, 1):
+            args_str = json.dumps(entry.get("args", {}), ensure_ascii=False)
+            if len(args_str) > 200:
+                args_str = args_str[:200] + "..."
+            result_str = entry.get("result", "")
+            if len(result_str) > 300:
+                result_str = result_str[:300] + "..."
+            lines.append(f"{i}. {entry.get('tool', '?')}({args_str}) -> {result_str}")
+        return "\n".join(lines)
+
+    @staticmethod
+    def _read_workspace_files(task: EvalTask, workspace: Path) -> str:
+        """Read output files referenced in the task from the workspace.
+
+        Extracts paths from:
+        1. Grader config ``path`` fields (file_exists / file_content graders)
+        2. Legacy ~/workspace/<path> references in the instruction (fallback)
+        3. Bare relative paths ending with common extensions in the instruction
+        """
+        refs: list[str] = []
+
+        # 1. Grader config paths (primary source after tasks use relative paths)
+        def _collect_grader_paths(grader):
+            if grader.path:
+                refs.append(grader.path)
+            for sub in grader.graders:
+                _collect_grader_paths(sub)
+
+        _collect_grader_paths(task.grader)
+
+        # 2. Legacy ~/workspace/ references (backward compat)
+        for match in re.findall(r"~/workspace/(\S+)", task.instruction):
+            refs.append(match.rstrip(".,;:)"))
+
+        # 3. Bare relative paths with file extensions in the instruction
+        for match in re.findall(r"(?:^|[\s])([a-zA-Z0-9_/.-]+\.\w{1,5})", task.instruction):
+            cleaned = match.strip()
+            if "/" in cleaned and not cleaned.startswith("http"):
+                refs.append(cleaned)
+
+        if not refs:
+            return ""
+
+        seen: set[str] = set()
+        sections = []
+        for rel_path in refs:
+            if rel_path in seen:
+                continue
+            seen.add(rel_path)
+            file_path = workspace / rel_path
+            if not file_path.is_file():
+                continue
+            try:
+                content = file_path.read_text(encoding="utf-8")
+                if len(content) > 4000:
+                    content = content[:4000] + "\n... (truncated)"
+                sections.append(f"### {rel_path}\n```\n{content}\n```")
+            except Exception:
+                continue
+
+        if not sections:
+            return ""
+        return "## Workspace Output Files\n\n" + "\n\n".join(sections) + "\n\n"
 
     def _load_rubric(self, rubric_ref: str) -> str:
         """Load rubric text from YAML file path or return inline rubric."""
@@ -151,9 +235,19 @@ class LLMJudgeGrader:
 
         rubric_text = self._load_rubric(task.grader.rubric or "No specific rubric provided.")
 
+        tool_log = self._format_tool_log(result.tool_call_log)
+        workspace_files = self._read_workspace_files(task, workspace)
+
+        # Substitute ~/workspace/ with actual workspace path so the judge
+        # sees the same paths the agent saw (avoids false path-mismatch signals)
+        instruction = task.instruction.replace("~/workspace/", str(workspace) + "/")
+        instruction = instruction.replace("~/workspace", str(workspace))
+
         user_msg = JUDGE_USER_TEMPLATE.format(
-            instruction=task.instruction,
+            instruction=instruction,
             output=str(result),
+            tool_log=tool_log,
+            workspace_files=workspace_files,
             rubric_text=rubric_text,
         )
 

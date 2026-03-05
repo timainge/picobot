@@ -23,9 +23,14 @@ class SpawnTool(Tool):
     @property
     def description(self) -> str:
         return (
-            "Spawn a subagent to handle a task in the background. "
-            "Use this for complex or time-consuming tasks that can run independently. "
-            "The subagent will complete the task and log results when done."
+            "Spawn a sub-agent to handle a task in the background. "
+            "The sub-agent has no context from your conversation — the task string "
+            "is ALL it receives. Write specific instructions: exact file paths to "
+            "read/write, expected output format, and success criteria. "
+            "After spawning, continue with your own work. Results will appear "
+            "in your conversation when the sub-agent finishes. Use wait_for_subagents "
+            "to block if you need results before proceeding, or check_subagents to "
+            "inspect progress."
         )
 
     @property
@@ -35,18 +40,38 @@ class SpawnTool(Tool):
             "properties": {
                 "task": {
                     "type": "string",
-                    "description": "The task for the subagent to complete",
+                    "description": "The task for the subagent to complete. Be specific: include file paths, output format, and success criteria.",
                 },
                 "label": {
                     "type": "string",
-                    "description": "Optional short label for the task (for display)",
+                    "description": "Short label for display in status checks and notifications.",
+                },
+                "expected_duration": {
+                    "type": "integer",
+                    "description": "Estimated seconds to complete. You'll be nudged if the sub-agent is still running after this.",
+                },
+                "timeout": {
+                    "type": "integer",
+                    "description": "Hard timeout in seconds. The sub-agent will be cancelled if it exceeds this.",
+                },
+                "tools": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Extra tools beyond the core set (read_file, write_file, edit_file, list_dir, exec). Options: web_search, web_fetch, kb, tool_search. Omit for core-only.",
                 },
             },
             "required": ["task"],
         }
 
-    async def execute(self, task: str, label: str | None = None, **kwargs: Any) -> str:
+    async def execute(self, task: str, label: str | None = None, expected_duration: int | None = None, timeout: int | None = None, tools: list[str] | None = None, **kwargs: Any) -> str:
         """Spawn a subagent to execute the given task."""
         if self._current_depth >= self._max_depth:
             return f"Error: Maximum sub-agent depth ({self._max_depth}) reached. Cannot spawn further sub-agents."
-        return await self._manager.spawn(task=task, label=label, depth=self._current_depth + 1)
+        return await self._manager.spawn(
+            task=task,
+            label=label,
+            depth=self._current_depth + 1,
+            expected_duration=expected_duration,
+            timeout=timeout,
+            extra_tools=tools,
+        )

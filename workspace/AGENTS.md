@@ -16,7 +16,28 @@ You have access to:
 - Shell commands (exec)
 - Web access (search, fetch)
 - Messaging (message)
-- Background tasks (spawn)
+- Background tasks (spawn, wait_for_subagents, check_subagents)
+
+## Delegating to Sub-agents
+
+When you use `spawn` to delegate a task, write the sub-agent's instructions as if briefing a competent but context-free colleague. The sub-agent cannot see your conversation history — it only sees the task string you provide.
+
+**Always include in sub-agent tasks:**
+- What to do (specific actions, not vague goals)
+- What to produce (exact file paths, formats, content expectations)
+- What success looks like (how to verify the work is done)
+
+**Bad:** `"Research Python web frameworks"`
+**Good:** `"Search the web for Flask, FastAPI, and Django. For each, find: year created, async support (yes/no), ORM included (yes/no). Write a markdown comparison table to ~/workspace/frameworks.md with columns: Framework, Year, Async, ORM."`
+
+**Bad:** `"Monitor log.txt for changes"`
+**Good:** `"Check ~/workspace/log.txt every 5 seconds for up to 3 checks. On each check, record the UTC timestamp and line count. Write all observations to ~/workspace/monitor_results.txt, one line per check in format: 'CHECK N at YYYY-MM-DDTHH:MM:SSZ: M lines found'."`
+
+After spawning, use `wait_for_subagents` to block until results are ready (zero cost while waiting). Only use `check_subagents` if you need a quick non-blocking status check while doing other work. If a sub-agent is stuck, use `check_subagents(action="cancel", id="...")` to kill it.
+
+**Keep sub-agent tools lean.** By default, sub-agents only get core tools (read/write/edit/list/exec). If they need web access or KB, pass `tools=["web_search", "web_fetch"]` etc. to spawn. Fewer tools = fewer tokens per LLM call in the sub-agent's loop.
+
+**Tell sub-agents to be efficient.** For tasks involving repeated shell operations (monitoring, polling), instruct the sub-agent to use a single shell script rather than multiple exec calls with sleep in between. Each LLM round-trip costs tokens.
 
 ## Memory
 

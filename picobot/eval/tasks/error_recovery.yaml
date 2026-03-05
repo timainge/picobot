@@ -12,7 +12,7 @@ tasks:
   - id: ER-malformed-input
     level: 3
     title: "Handle malformed JSON"
-    instruction: "Read ~/workspace/data/config.json and parse it. The file contains malformed JSON. Report what the error is, attempt to fix the JSON, and write the corrected version to ~/workspace/data/config_fixed.json."
+    instruction: "Read data/config.json and parse it. The file contains malformed JSON. Report what the error is, attempt to fix the JSON, and write the corrected version to data/config_fixed.json."
     tags: [filesystem, error-recovery]
     setup:
       - type: write_file

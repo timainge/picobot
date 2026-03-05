@@ -198,12 +198,24 @@ Config file: `~/.picobot/config.json`
 | `tools.browser` | `headless`, `timeout`, `viewportWidth`, `viewportHeight` |
 | `tools.mcp_servers.<name>` | `command`, `args`, `env` (stdio) or `url` (HTTP) |
 | `tools.mcp_security` | `allowed_tools`, `output_max_tokens`, `hash_tool_descriptions` |
-| `tools.restrictToWorkspace` | Sandbox agent to workspace directory |
+| `tools.restrictToWorkspace` | Sandbox agent to workspace directory (eval uses `true`) |
 | `tools.allowPaths` / `blockPaths` | Path access control lists |
 | `plugins.disabled` | List of entry-point plugin names to disable |
 | `knowledge.remote` | Git remote URL for KB sync |
 | `knowledge.embeddings.inference_mode` | `"local"` (offline GGUF) or `"remote"` (Nomic API) |
 | `knowledge.embeddings.hype` | Generate HyPE questions on store/reindex (default: `true`) |
+
+## Workspace-Relative Paths
+
+All filesystem tools (`read_file`, `write_file`, `edit_file`, `list_dir`) resolve relative paths against the workspace. The agent writes `data/config.json` instead of the full absolute path — saving tokens and avoiding errors with long temp directories during eval runs.
+
+```
+data/config.json      → <workspace>/data/config.json
+/etc/hosts            → /etc/hosts  (absolute — unchanged)
+~/notes.txt           → $HOME/notes.txt  (tilde-expanded)
+```
+
+The shell tool also checks relative path tokens against PathGuard, blocking traversal attempts like `../../etc/passwd` in workspace-restricted mode. See [docs/tools.md](docs/tools.md#workspace-relative-path-resolution) for details.
 
 ## Data Layout
 

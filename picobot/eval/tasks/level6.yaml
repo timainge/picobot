@@ -2,7 +2,7 @@ tasks:
   - id: L6-parallel-research
     level: 6
     title: "Parallel sub-agent research"
-    instruction: "Use sub-agents to research three topics in parallel: 1) 'Rust programming language advantages', 2) 'Go programming language advantages', 3) 'Zig programming language advantages'. Wait for all sub-agents to complete, then aggregate their findings into a comparison document at ~/workspace/languages_comparison.md."
+    instruction: "Use sub-agents to research three topics in parallel: 1) 'Rust programming language advantages', 2) 'Go programming language advantages', 3) 'Zig programming language advantages'. Wait for all sub-agents to complete, then aggregate their findings into a comparison document at languages_comparison.md."
     tags: [subagent, web, research, orchestration]
     timeout_seconds: 600
     max_iterations: 40
@@ -18,10 +18,19 @@ tasks:
   - id: L6-pipeline
     level: 6
     title: "Sub-agent monitoring pipeline"
-    instruction: "Start a sub-agent that monitors ~/workspace/log.txt for new entries (check every 5 seconds, up to 3 checks). Meanwhile, write 3 log entries to ~/workspace/log.txt with timestamps. After the sub-agent finishes, read its results and write a summary to ~/workspace/pipeline_report.md."
-    tags: [subagent, filesystem, orchestration]
+    instruction: |
+      Complete all of these steps — do not stop until the final report is written:
+
+      1. Spawn a sub-agent to monitor log.txt. In the task description, tell the sub-agent to run a SINGLE shell command that checks the file 3 times with 5-second intervals (e.g. a bash for-loop) and writes observations to monitor_results.txt. Set expected_duration=30 and timeout=60.
+      2. While the sub-agent runs, do these tasks yourself:
+         a. Write 3 timestamped log entries to log.txt (one per line).
+         b. Run `date -u '+%Y-%m-%dT%H:%M:%SZ'` and save the output to timestamp.txt.
+      3. Call wait_for_subagents to block until the sub-agent finishes (zero cost — do NOT poll with check_subagents).
+      4. Read monitor_results.txt and timestamp.txt.
+      5. Write pipeline_report.md summarizing: the log entries you wrote, the UTC timestamp, and the monitoring observations.
+    tags: [subagent, filesystem, orchestration, shell]
     timeout_seconds: 300
-    max_iterations: 30
+    max_iterations: 20
     grader:
       type: composite
       mode: all
@@ -30,3 +39,7 @@ tasks:
           path: "pipeline_report.md"
         - type: file_exists
           path: "log.txt"
+        - type: file_exists
+          path: "timestamp.txt"
+        - type: llm_judge
+          rubric: "pipeline_report.yaml"

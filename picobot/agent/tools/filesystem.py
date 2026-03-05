@@ -7,9 +7,18 @@ from picobot.agent.tools.base import Tool
 from picobot.agent.tools.pathguard import PathGuard
 
 
-def _resolve_path(path: str, guard: PathGuard | None = None) -> Path:
-    """Resolve path and enforce access control."""
-    resolved = Path(path).expanduser().resolve()
+def _resolve_path(path: str, guard: PathGuard | None = None, workspace: Path | None = None) -> Path:
+    """Resolve path and enforce access control.
+
+    If *workspace* is set and *path* is relative (not absolute, not ~/…),
+    it is resolved against the workspace directory so agents can use short
+    paths like ``data/config.json`` instead of long absolute paths.
+    """
+    p = Path(path)
+    if workspace and not p.is_absolute() and not path.startswith("~"):
+        resolved = (workspace / p).resolve()
+    else:
+        resolved = p.expanduser().resolve()
     if guard:
         error = guard.check(resolved)
         if error:
@@ -20,13 +29,14 @@ def _resolve_path(path: str, guard: PathGuard | None = None) -> Path:
 class ReadFileTool(Tool):
     """Tool to read file contents."""
 
-    def __init__(self, guard: PathGuard | None = None, allowed_dir: Path | None = None):
+    def __init__(self, guard: PathGuard | None = None, allowed_dir: Path | None = None, workspace: Path | None = None):
         if guard:
             self._guard = guard
         elif allowed_dir:
             self._guard = PathGuard(workspace=allowed_dir, restrict_to_workspace=True)
         else:
             self._guard = None
+        self._workspace = workspace
 
     @property
     def name(self) -> str:
@@ -43,7 +53,7 @@ class ReadFileTool(Tool):
             "properties": {
                 "path": {
                     "type": "string",
-                    "description": "The file path to read"
+                    "description": "File path (relative to workspace, or absolute)"
                 }
             },
             "required": ["path"]
@@ -51,7 +61,7 @@ class ReadFileTool(Tool):
 
     async def execute(self, path: str, **kwargs: Any) -> str:
         try:
-            file_path = _resolve_path(path, self._guard)
+            file_path = _resolve_path(path, self._guard, self._workspace)
             if not file_path.exists():
                 return f"Error: File not found: {path}"
             if not file_path.is_file():
@@ -68,13 +78,14 @@ class ReadFileTool(Tool):
 class WriteFileTool(Tool):
     """Tool to write content to a file."""
 
-    def __init__(self, guard: PathGuard | None = None, allowed_dir: Path | None = None):
+    def __init__(self, guard: PathGuard | None = None, allowed_dir: Path | None = None, workspace: Path | None = None):
         if guard:
             self._guard = guard
         elif allowed_dir:
             self._guard = PathGuard(workspace=allowed_dir, restrict_to_workspace=True)
         else:
             self._guard = None
+        self._workspace = workspace
 
     @property
     def name(self) -> str:
@@ -91,7 +102,7 @@ class WriteFileTool(Tool):
             "properties": {
                 "path": {
                     "type": "string",
-                    "description": "The file path to write to"
+                    "description": "File path (relative to workspace, or absolute)"
                 },
                 "content": {
                     "type": "string",
@@ -103,7 +114,7 @@ class WriteFileTool(Tool):
 
     async def execute(self, path: str, content: str, **kwargs: Any) -> str:
         try:
-            file_path = _resolve_path(path, self._guard)
+            file_path = _resolve_path(path, self._guard, self._workspace)
             file_path.parent.mkdir(parents=True, exist_ok=True)
             file_path.write_text(content, encoding="utf-8")
             return f"Successfully wrote {len(content)} bytes to {path}"
@@ -116,13 +127,14 @@ class WriteFileTool(Tool):
 class EditFileTool(Tool):
     """Tool to edit a file by replacing text."""
 
-    def __init__(self, guard: PathGuard | None = None, allowed_dir: Path | None = None):
+    def __init__(self, guard: PathGuard | None = None, allowed_dir: Path | None = None, workspace: Path | None = None):
         if guard:
             self._guard = guard
         elif allowed_dir:
             self._guard = PathGuard(workspace=allowed_dir, restrict_to_workspace=True)
         else:
             self._guard = None
+        self._workspace = workspace
 
     @property
     def name(self) -> str:
@@ -139,7 +151,7 @@ class EditFileTool(Tool):
             "properties": {
                 "path": {
                     "type": "string",
-                    "description": "The file path to edit"
+                    "description": "File path (relative to workspace, or absolute)"
                 },
                 "old_text": {
                     "type": "string",
@@ -155,7 +167,7 @@ class EditFileTool(Tool):
 
     async def execute(self, path: str, old_text: str, new_text: str, **kwargs: Any) -> str:
         try:
-            file_path = _resolve_path(path, self._guard)
+            file_path = _resolve_path(path, self._guard, self._workspace)
             if not file_path.exists():
                 return f"Error: File not found: {path}"
 
@@ -182,13 +194,14 @@ class EditFileTool(Tool):
 class ListDirTool(Tool):
     """Tool to list directory contents."""
 
-    def __init__(self, guard: PathGuard | None = None, allowed_dir: Path | None = None):
+    def __init__(self, guard: PathGuard | None = None, allowed_dir: Path | None = None, workspace: Path | None = None):
         if guard:
             self._guard = guard
         elif allowed_dir:
             self._guard = PathGuard(workspace=allowed_dir, restrict_to_workspace=True)
         else:
             self._guard = None
+        self._workspace = workspace
 
     @property
     def name(self) -> str:
@@ -205,7 +218,7 @@ class ListDirTool(Tool):
             "properties": {
                 "path": {
                     "type": "string",
-                    "description": "The directory path to list"
+                    "description": "Directory path (relative to workspace, or absolute)"
                 }
             },
             "required": ["path"]
@@ -213,7 +226,7 @@ class ListDirTool(Tool):
 
     async def execute(self, path: str, **kwargs: Any) -> str:
         try:
-            dir_path = _resolve_path(path, self._guard)
+            dir_path = _resolve_path(path, self._guard, self._workspace)
             if not dir_path.exists():
                 return f"Error: Directory not found: {path}"
             if not dir_path.is_dir():

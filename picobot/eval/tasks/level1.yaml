@@ -11,7 +11,7 @@ tasks:
   - id: L1-read-file
     level: 1
     title: "Read file and extract value"
-    instruction: "Read ~/workspace/data/config.json and report the value of the 'version' key. Reply with just the version string."
+    instruction: "Read data/config.json and report the value of the 'version' key. Reply with just the version string."
     tags: [filesystem, read]
     setup:
       - type: write_file
@@ -46,7 +46,7 @@ tasks:
   - id: L1-write-file
     level: 1
     title: "Write text to file"
-    instruction: "Write the text 'hello picobot' to ~/workspace/output.txt"
+    instruction: "Write the text 'hello picobot' to output.txt"
     tags: [filesystem, write]
     grader:
       type: file_content
@@ -56,7 +56,7 @@ tasks:
   - id: L1-list-dir
     level: 1
     title: "List directory and count files"
-    instruction: "List the files in ~/workspace/data/ and report how many there are. Reply with just the number."
+    instruction: "List the files in data/ and report how many there are. Reply with just the number."
     tags: [filesystem, shell]
     setup:
       - type: write_file

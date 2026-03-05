@@ -123,8 +123,10 @@ class ExecTool(Tool):
                 return "Error: Command blocked by safety guard (not in allowlist)"
 
         if self.path_guard:
-            if "..\\" in cmd or "../" in cmd:
-                return "Error: Command blocked by safety guard (path traversal detected)"
+            # Check for path traversal, but skip URL-like strings (https://...)
+            for token in cmd.split():
+                if ("../" in token or "..\\" in token) and "://" not in token:
+                    return "Error: Command blocked by safety guard (path traversal detected)"
 
             win_paths = re.findall(r"[A-Za-z]:\\[^\\\"']+", cmd)
             posix_paths = re.findall(r"(?:^|[\s|>])(/[^\s\"'>]+)", cmd)
@@ -138,5 +140,24 @@ class ExecTool(Tool):
                     error = self.path_guard.check(p)
                     if error:
                         return f"Error: Command blocked by safety guard ({error})"
+
+            # Resolve relative path tokens against cwd and check via PathGuard
+            cwd_path = Path(cwd).resolve()
+            for token in cmd.split():
+                # Skip flags, operators, URLs, absolute paths (already checked)
+                if token.startswith("-") or token in ("|", ">", ">>", "<", "&&", "||", ";"):
+                    continue
+                if token.startswith("/") or "://" in token:
+                    continue
+                # Skip tokens that don't look like paths
+                if "/" not in token and "\\" not in token:
+                    continue
+                try:
+                    resolved = (cwd_path / token).resolve()
+                    error = self.path_guard.check(resolved)
+                    if error:
+                        return f"Error: Command blocked by safety guard ({error})"
+                except Exception:
+                    continue
 
         return None

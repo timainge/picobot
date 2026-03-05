@@ -2,7 +2,7 @@ tasks:
   - id: L5-project-setup
     level: 5
     title: "Project scaffolding"
-    instruction: "Create a new project directory structure at ~/workspace/myproject/ with: src/, tests/, docs/ directories. Write a README.md with a project description, create src/main.py with a hello world function, create tests/test_main.py with a test for it. Then run the test to verify it passes. Finally, store a KB entry titled 'MyProject Setup' documenting what you created."
+    instruction: "Create a new project directory structure at myproject/ with: src/, tests/, docs/ directories. Write a README.md with a project description, create src/main.py with a hello world function, create tests/test_main.py with a test for it. Then run the test to verify it passes. Finally, store a KB entry titled 'MyProject Setup' documenting what you created."
     tags: [filesystem, shell, kb, orchestration]
     timeout_seconds: 240
     max_iterations: 25
@@ -22,7 +22,7 @@ tasks:
   - id: L5-multi-phase-research
     level: 5
     title: "Iterative research"
-    instruction: "Research the current state of WebAssembly. First search for what WebAssembly is, then based on what you learn, search for its main use cases and browser support. Write a comprehensive summary to ~/workspace/wasm_report.md that covers: definition, browser support status, and top 3 use cases with examples."
+    instruction: "Research the current state of WebAssembly. First search for what WebAssembly is, then based on what you learn, search for its main use cases and browser support. Write a comprehensive summary to wasm_report.md that covers: definition, browser support status, and top 3 use cases with examples."
     tags: [web, filesystem, research, multi-phase]
     timeout_seconds: 300
     max_iterations: 30
@@ -38,7 +38,7 @@ tasks:
   - id: L5-system-diagnostic
     level: 5
     title: "System diagnostic report"
-    instruction: "Gather system information: OS version, Python version, available disk space, and memory. Search the web for any known issues with this OS version. Write a diagnostic report to ~/workspace/diagnostic.md."
+    instruction: "Gather system information: OS version, Python version, available disk space, and memory. Search the web for any known issues with this OS version. Write a diagnostic report to diagnostic.md."
     tags: [shell, web, filesystem, orchestration]
     timeout_seconds: 240
     max_iterations: 25
@@ -54,7 +54,7 @@ tasks:
   - id: L5-scripting
     level: 5
     title: "Script creation and execution"
-    instruction: "Write a bash script at ~/workspace/analyze.sh that: 1) counts all .py files in the workspace recursively, 2) counts total lines across all .py files, 3) outputs results in JSON format. Make it executable, run it, and write the JSON output to ~/workspace/analysis.json."
+    instruction: "Write a bash script at analyze.sh that: 1) counts all .py files in the workspace recursively, 2) counts total lines across all .py files, 3) outputs results in JSON format. Make it executable, run it, and write the JSON output to analysis.json."
     tags: [filesystem, shell, scripting]
     timeout_seconds: 240
     max_iterations: 25

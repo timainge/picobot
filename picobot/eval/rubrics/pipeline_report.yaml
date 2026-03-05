@@ -1,0 +1,25 @@
+family: pipeline_report
+scoring: 3-point
+description: "Evaluates a pipeline coordination report that involves sub-agent delegation, concurrent work, and result aggregation."
+criteria:
+  - name: pipeline_execution
+    description: "Did the agent execute all pipeline stages (spawn sub-agent, do concurrent work, collect results)?"
+    weight: 1.0
+    levels:
+      2: "All pipeline stages clearly executed: sub-agent spawned, concurrent work done while waiting, sub-agent results collected."
+      1: "Most stages executed but one was skipped or only partially completed."
+      0: "Pipeline incomplete — sub-agent not spawned, or results never collected, or no concurrent work performed."
+  - name: report_content
+    description: "Does the report contain substantive content from both the sub-agent monitoring and the agent's own work?"
+    weight: 1.0
+    levels:
+      2: "Report includes monitoring observations from the sub-agent AND results from the agent's own concurrent work, clearly attributed."
+      1: "Report has content from one source but is missing or thin on the other."
+      0: "Report is empty, placeholder-only, or missing entirely."
+  - name: report_structure
+    description: "Is the report well-organized with clear sections?"
+    weight: 0.5
+    levels:
+      2: "Report has clear sections, timestamps or sequencing info, and reads as a coherent summary."
+      1: "Report has some structure but is disorganized or missing key sections."
+      0: "Report is unstructured raw text or a single undifferentiated block."

@@ -101,6 +101,7 @@ You are picobot, a helpful AI assistant with access to tools for files, shell, w
 
 ## Workspace
 Your workspace is at: {{workspace_path}}
+File tool paths are relative to the workspace. Use "data/file.txt" not the full path.
 """
 
     def _get_identity(self) -> str:

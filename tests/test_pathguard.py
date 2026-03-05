@@ -163,3 +163,77 @@ async def test_filesystem_backward_compat(tmp_path):
     tool = ReadFileTool(allowed_dir=tmp_path)
     assert await tool.execute(path=str(tmp_path / "ok.txt")) == "hello"
     assert "Access denied" in await tool.execute(path="/etc/hostname")
+
+
+# ---------------------------------------------------------------------------
+# Workspace-relative path resolution
+# ---------------------------------------------------------------------------
+
+
+def test_resolve_path_relative_with_workspace(tmp_path):
+    """Relative paths resolve against workspace when workspace is set."""
+    from picobot.agent.tools.filesystem import _resolve_path
+
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "config.json").write_text("{}")
+
+    result = _resolve_path("data/config.json", workspace=tmp_path)
+    assert result == (tmp_path / "data" / "config.json").resolve()
+
+
+def test_resolve_path_absolute_ignores_workspace(tmp_path):
+    """Absolute paths bypass workspace resolution."""
+    from picobot.agent.tools.filesystem import _resolve_path
+
+    result = _resolve_path("/etc/hostname", workspace=tmp_path)
+    assert result == Path("/etc/hostname").resolve()
+
+
+def test_resolve_path_tilde_ignores_workspace(tmp_path):
+    """Tilde paths bypass workspace resolution."""
+    from picobot.agent.tools.filesystem import _resolve_path
+
+    result = _resolve_path("~/something.txt", workspace=tmp_path)
+    assert result == Path("~/something.txt").expanduser().resolve()
+
+
+def test_resolve_path_no_workspace_uses_cwd():
+    """Without workspace, relative paths resolve against cwd (backward compat)."""
+    from picobot.agent.tools.filesystem import _resolve_path
+
+    result = _resolve_path("file.txt")
+    assert result == Path("file.txt").resolve()
+
+
+async def test_read_file_relative_workspace(tmp_path):
+    """ReadFileTool resolves relative paths against workspace."""
+    from picobot.agent.tools.filesystem import ReadFileTool
+
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "test.txt").write_text("workspace content")
+
+    tool = ReadFileTool(workspace=tmp_path)
+    result = await tool.execute(path="data/test.txt")
+    assert result == "workspace content"
+
+
+async def test_write_file_relative_workspace(tmp_path):
+    """WriteFileTool resolves relative paths against workspace."""
+    from picobot.agent.tools.filesystem import WriteFileTool
+
+    tool = WriteFileTool(workspace=tmp_path)
+    result = await tool.execute(path="output.txt", content="hello")
+    assert "Successfully" in result
+    assert (tmp_path / "output.txt").read_text() == "hello"
+
+
+def test_guard_command_blocks_relative_escape(tmp_path):
+    """Shell tool blocks relative paths that escape the workspace."""
+    from picobot.agent.tools.shell import ExecTool
+
+    guard = PathGuard(workspace=tmp_path, restrict_to_workspace=True)
+    tool = ExecTool(working_dir=str(tmp_path), path_guard=guard)
+
+    result = tool._guard_command("cat ../../etc/passwd", str(tmp_path))
+    assert result is not None
+    assert "safety guard" in result

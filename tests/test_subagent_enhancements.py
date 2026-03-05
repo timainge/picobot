@@ -95,7 +95,7 @@ class TestDepthTracking:
 
         result = await tool.execute(task="do something", label="test")
         assert result == "Spawned OK"
-        manager.spawn.assert_called_once_with(task="do something", label="test", depth=1)
+        manager.spawn.assert_called_once_with(task="do something", label="test", depth=1, expected_duration=None, timeout=None, extra_tools=None)
 
     @pytest.mark.asyncio
     async def test_spawn_tool_increments_depth(self):
@@ -105,7 +105,7 @@ class TestDepthTracking:
         tool = SpawnTool(manager=manager, current_depth=1, max_depth=3)
 
         await tool.execute(task="deep task")
-        manager.spawn.assert_called_once_with(task="deep task", label=None, depth=2)
+        manager.spawn.assert_called_once_with(task="deep task", label=None, depth=2, expected_duration=None, timeout=None, extra_tools=None)
 
     def test_registry_stores_depth(self, tmp_path):
         """Registry entries include the depth field."""
@@ -155,7 +155,7 @@ class TestCheckSubagentsTool:
         tool = CheckSubagentsTool(registry=reg)
         params = tool.parameters
         assert "action" in params["properties"]
-        assert params["properties"]["action"]["enum"] == ["list", "check"]
+        assert params["properties"]["action"]["enum"] == ["list", "check", "cancel"]
         assert "id" in params["properties"]
         assert params["required"] == ["action"]
 

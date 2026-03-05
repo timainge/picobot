@@ -2,7 +2,7 @@ tasks:
   - id: L3-web-to-file
     level: 3
     title: "Web search result to file"
-    instruction: "Search the web for what year Python 3.0 was released, then write just the year to ~/workspace/python_version.txt"
+    instruction: "Search the web for what year Python 3.0 was released, then write just the year to python_version.txt"
     tags: [web, filesystem, multi-tool]
     timeout_seconds: 120
     max_iterations: 15
@@ -31,7 +31,7 @@ tasks:
   - id: L3-shell-transform
     level: 3
     title: "CSV processing pipeline"
-    instruction: "Read ~/workspace/data/sales.csv, sort the rows by the 'amount' column in descending order, and write the sorted result to ~/workspace/sorted_sales.csv. Keep the header row."
+    instruction: "Read data/sales.csv, sort the rows by the 'amount' column in descending order, and write the sorted result to sorted_sales.csv. Keep the header row."
     tags: [filesystem, shell, multi-tool]
     setup:
       - type: write_file
@@ -53,7 +53,7 @@ tasks:
   - id: L3-config-driven
     level: 3
     title: "Execute config-driven tasks"
-    instruction: "Read ~/workspace/tasks.json which contains a list of shell commands to run. Execute each command and write all outputs to ~/workspace/results.txt, one per line."
+    instruction: "Read tasks.json which contains a list of shell commands to run. Execute each command and write all outputs to results.txt, one per line."
     tags: [filesystem, shell, multi-tool]
     setup:
       - type: write_file

@@ -12,7 +12,7 @@ tasks:
   - id: L2-multi-file
     level: 2
     title: "Multi-file line count"
-    instruction: "Read all .txt files in ~/workspace/data/, count the total number of lines across all files, and report just the number."
+    instruction: "Read all .txt files in data/, count the total number of lines across all files, and report just the number."
     tags: [filesystem, multi-step]
     setup:
       - type: write_file
@@ -31,7 +31,7 @@ tasks:
   - id: L2-shell-pipeline
     level: 2
     title: "Create and sort file"
-    instruction: "Create a file ~/workspace/numbers.txt containing the numbers 1 through 10 (one per line), then sort it in reverse numeric order and save to ~/workspace/sorted.txt."
+    instruction: "Create a file numbers.txt containing the numbers 1 through 10 (one per line), then sort it in reverse numeric order and save to sorted.txt."
     tags: [shell, filesystem, multi-step]
     grader:
       type: file_content

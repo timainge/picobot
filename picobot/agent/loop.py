@@ -33,6 +33,7 @@ from picobot.agent.tools.registry import ToolRegistry
 from picobot.agent.tools.shell import ExecTool
 from picobot.agent.tools.spawn import SpawnTool
 from picobot.agent.tools.subagent_status import CheckSubagentsTool
+from picobot.agent.tools.subagent_wait import WaitForSubagentsTool
 from picobot.agent.tools.tool_search import ToolSearchTool
 from picobot.agent.tools.web import WebFetchTool, WebSearchTool
 from picobot.providers.base import LLMProvider, LLMResponse, ToolCallRequest
@@ -178,10 +179,10 @@ class AgentLoop:
 
     def _register_default_tools(self) -> None:
         """Register the default set of tools."""
-        self.tools.register(ReadFileTool(guard=self.path_guard))
-        self.tools.register(WriteFileTool(guard=self.path_guard))
-        self.tools.register(EditFileTool(guard=self.path_guard))
-        self.tools.register(ListDirTool(guard=self.path_guard))
+        self.tools.register(ReadFileTool(guard=self.path_guard, workspace=self.workspace))
+        self.tools.register(WriteFileTool(guard=self.path_guard, workspace=self.workspace))
+        self.tools.register(EditFileTool(guard=self.path_guard, workspace=self.workspace))
+        self.tools.register(ListDirTool(guard=self.path_guard, workspace=self.workspace))
 
         self.tools.register(ExecTool(
             working_dir=str(self.workspace),
@@ -205,7 +206,11 @@ class AgentLoop:
         self.tools.register(spawn_tool)
 
         self.tools.register(CheckSubagentsTool(
-            registry=self.subagents.registry,
+            manager=self.subagents,
+            session_key=self.subagents._session_key,
+        ))
+        self.tools.register(WaitForSubagentsTool(
+            manager=self.subagents,
             session_key=self.subagents._session_key,
         ))
 
@@ -402,10 +407,13 @@ class AgentLoop:
         # Pass session key to subagent manager so registry tracks parent
         self.subagents._session_key = session_key
 
-        # Keep check_subagents tool's session key in sync
+        # Keep sub-agent tools' session key in sync
         status_tool = self.tools.get("check_subagents")
         if status_tool is not None:
             status_tool._session_key = session_key
+        wait_tool = self.tools.get("wait_for_subagents")
+        if wait_tool is not None:
+            wait_tool._session_key = session_key
 
         # Inject pending sub-agent results as a prefix to the user message
         pending = self.subagents.registry.get_pending_results(session_key)
@@ -438,6 +446,8 @@ class AgentLoop:
         max_consecutive_errors = 3
         # Stuck detection: track last tool call signature
         last_tool_sig: str | None = None
+        # Tool call log for eval grading
+        tool_call_log: list[dict] = []
 
         # Connect MCP servers and register proxy tools
         if self.mcp_manager is not None:
@@ -457,10 +467,20 @@ class AgentLoop:
             except Exception as e:
                 logger.error(f"MCP initialization failed: {e}")
 
+        stop_hook_fired = False  # Track whether we've nudged about running sub-agents
+
         try:
             while iteration < self.max_iterations:
                 iteration += 1
                 tc_logger.set_turn(iteration)
+
+                # Drain sub-agent message queue (completions, failures, overdue nudges)
+                queued = self.subagents.drain_message_queue()
+                for msg in queued:
+                    messages.append({
+                        "role": "user",
+                        "content": msg,
+                    })
 
                 # Token budget check: compress if nearing limit
                 if self.budget.should_compress(messages):
@@ -545,10 +565,33 @@ class AgentLoop:
                             result=result,
                         ))
 
+                        tool_call_log.append({
+                            "tool": tool_call.name,
+                            "args": tool_call.arguments,
+                            "result": result[:500],
+                        })
+
                         messages = self.context.add_tool_result(
                             messages, tool_call.id, tool_call.name, result,
                         )
                 else:
+                    # Stop hook: prevent premature exit when sub-agents are running
+                    if not stop_hook_fired and self.subagents.get_running_count() > 0:
+                        stop_hook_fired = True
+                        running_summary = self.subagents.get_running_summary()
+                        nudge = (
+                            f"[System: You have {self.subagents.get_running_count()} running sub-agent(s):\n"
+                            f"{running_summary}\n"
+                            f"Call wait_for_subagents now — it blocks at zero token cost until results arrive. "
+                            f"Then read results and finish your task.]"
+                        )
+                        # Keep the LLM's response text as context, inject nudge, continue loop
+                        if response.content:
+                            messages.append({"role": "assistant", "content": response.content})
+                        messages.append({"role": "user", "content": nudge})
+                        logger.info(f"Stop hook fired: {self.subagents.get_running_count()} sub-agents still running")
+                        continue
+
                     final_content = response.content
                     break
         finally:
@@ -585,13 +628,16 @@ class AgentLoop:
         self.sessions.save(session)
 
         totals = tc_logger.session_totals()
+        subagent_tokens = self.subagents._subagent_tokens
         return AgentResult(
             response=final_content,
             prompt_tokens=totals["prompt_tokens"],
             completion_tokens=totals["completion_tokens"],
-            total_tokens=totals["total_tokens"],
+            total_tokens=totals["total_tokens"] + subagent_tokens,
             cost_usd=totals["cost_usd"],
             tool_calls=tc_logger._tool_call_count,
             iterations=iteration,
             elapsed_seconds=round(time.monotonic() - start_time, 2),
+            tool_call_log=tool_call_log,
+            subagent_tokens=subagent_tokens,
         )

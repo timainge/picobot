@@ -38,7 +38,7 @@ def main() -> None:
         from picobot.config.loader import load_config
         from picobot.eval.graders import configure_llm_judge
         from picobot.eval.runner import EvalRunner
-        from picobot.providers.litellm import LiteLLMProvider
+        from picobot.providers.litellm_provider import LiteLLMProvider
 
         config = load_config()
         api_key = config.get_api_key()

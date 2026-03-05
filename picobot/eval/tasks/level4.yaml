@@ -2,7 +2,7 @@ tasks:
   - id: L4-comparison-report
     level: 4
     title: "Framework comparison report"
-    instruction: "Research and compare three Python web frameworks: Flask, FastAPI, and Django. Write a structured comparison report to ~/workspace/comparison.md covering: performance characteristics, ease of use, and best use cases for each."
+    instruction: "Research and compare three Python web frameworks: Flask, FastAPI, and Django. Write a structured comparison report to comparison.md covering: performance characteristics, ease of use, and best use cases for each."
     tags: [web, filesystem, research]
     timeout_seconds: 300
     max_iterations: 30
@@ -18,7 +18,7 @@ tasks:
   - id: L4-code-audit
     level: 4
     title: "Code audit report"
-    instruction: "Examine all Python files in ~/workspace/project/. Identify code quality issues (unused imports, missing error handling, potential bugs). Write a detailed audit report to ~/workspace/audit.md."
+    instruction: "Examine all Python files in project/. Identify code quality issues (unused imports, missing error handling, potential bugs). Write a detailed audit report to audit.md."
     tags: [filesystem, shell, analysis]
     timeout_seconds: 240
     max_iterations: 25
@@ -44,7 +44,7 @@ tasks:
   - id: L4-data-pipeline
     level: 4
     title: "Data processing pipeline"
-    instruction: "Read ~/workspace/data/metrics.csv, compute the average value per category, find the top 3 categories by average value, and write a summary report to ~/workspace/report.md including the data and your analysis."
+    instruction: "Read data/metrics.csv, compute the average value per category, find the top 3 categories by average value, and write a summary report to report.md including the data and your analysis."
     tags: [filesystem, shell, analysis]
     timeout_seconds: 240
     max_iterations: 25

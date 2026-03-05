@@ -80,7 +80,7 @@ class FileContentGrader:
         content = target.read_text(encoding="utf-8")
 
         if grader.pattern:
-            match = re.search(grader.pattern, content)
+            match = re.search(grader.pattern, content, re.DOTALL)
             passed = match is not None
             detail = f"file_content: pattern {grader.pattern!r} in {grader.path}: {'pass' if passed else 'fail'}"
             return GradeResult(passed=passed, score=1.0 if passed else 0.0, detail=detail)

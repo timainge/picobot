@@ -28,7 +28,7 @@ Key entry points:
 - `picobot/agent/loop.py` — ReAct loop, `process_direct()` is the primary interface
 - `picobot/agent/context.py` — system prompt assembly
 - `picobot/agent/knowledge.py` — progressive KB with git sync
-- `picobot/agent/subagent.py` — sub-agent execution with depth tracking
+- `picobot/agent/subagent.py` — sub-agent execution with depth tracking, message queue, live state, timers
 - `picobot/agent/budget.py` — token budget management
 - `picobot/agent/plugins.py` — entry-point plugin discovery (`picobot.tools` entry points)
 - `picobot/agent/tools/mcp_client.py` — MCP client manager + MCPToolProxy
@@ -49,6 +49,16 @@ Data: `~/.picobot/data/logs/*.jsonl` (tool call logs), `~/.picobot/data/subagent
 - N803 ignored globally: tool `execute()` methods use camelCase args to match JSON schema names
 - E501 ignored: no line length enforcement
 - Use `from __future__ import annotations` in files with `int | None` dataclass fields (cron/types.py)
+
+## Workspace-Relative Paths
+
+Filesystem tools resolve relative paths against the workspace (not `os.getcwd()`). The agent uses `data/config.json` instead of the full absolute path.
+
+- `_resolve_path()` in `filesystem.py` handles resolution: relative → workspace, absolute/tilde → as-is
+- Workspace is passed to tool constructors in `loop.py` and `subagent.py`
+- System prompt and sub-agent preambles instruct the LLM to use relative paths
+- Shell tool's `_guard_command()` also resolves relative path tokens and checks via PathGuard
+- Eval tasks use relative paths in instructions (no `~/workspace/` prefix); runner sets `restrict_to_workspace=True`
 
 ## Gotchas
 
@@ -86,12 +96,20 @@ The `kb` tool is the agent's persistent memory. No legacy `memory.py` — KB is 
 
 ## Sub-agents
 
-- `spawn` tool creates background sub-agents with isolated context (identity + bootstrap + KB + skills, no cron/spawn at max depth)
-- Depth tracking prevents infinite recursion (configurable max, default 2)
-- Results tracked in `~/.picobot/data/subagents/registry.json` — complete/fail status, delivered flag
-- Pending results injected as prefix to user message on next `process_direct()` call
+- `spawn` tool creates background sub-agents with isolated context (identity + bootstrap, lean core tool set)
+- Sub-agents get core tools only (read/write/edit/list/exec) by default — extras (web_search, web_fetch, kb, tool_search, browser, spawn) opt-in via `tools` param on spawn
+- Depth tracking prevents infinite recursion (configurable max, default 2; eval uses max_depth=1)
+- Results delivered two ways: in-loop message queue (intra-session) and registry (cross-session)
+- In-loop: `SubagentManager._message_queue` drained at top of each ReAct iteration — completions, failures, overdue nudges
+- Cross-session: `~/.picobot/data/subagents/registry.json` — pending results injected as prefix on next `process_direct()` call
+- Stop hook prevents premature ReAct loop exit when sub-agents are running (fires once, injects nudge)
+- `wait_for_subagents` tool blocks via `asyncio.wait` at zero token cost
+- `check_subagents` tool shows live state: iteration progress, tool call log, files written, last activity
+- `check_subagents(action="cancel", id="...")` cancels stuck sub-agents
+- `expected_duration` / `timeout` params on spawn: overdue nudge at expected_duration, hard cancel at timeout
+- Token tracking: `SubagentManager._subagent_tokens` accumulated from `provider.chat()` responses, included in `AgentResult.total_tokens`
 - TODO.md anchoring: entries created on spawn, updated on completion/failure
-- Console notification on completion in interactive mode
+- Sub-agent preamble instructs efficiency: single shell commands, minimize LLM round-trips
 
 ## Messaging (SCRATCH.md)
 

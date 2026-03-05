@@ -1,6 +1,8 @@
 """AgentResult dataclass for structured process_direct() returns."""
 
-from dataclasses import dataclass
+from __future__ import annotations
+
+from dataclasses import dataclass, field
 
 
 @dataclass
@@ -16,6 +18,8 @@ class AgentResult:
     failed_tool_calls: int = 0
     iterations: int = 0
     elapsed_seconds: float = 0.0
+    tool_call_log: list[dict] = field(default_factory=list)
+    subagent_tokens: int = 0
 
     def __str__(self) -> str:
         return self.response

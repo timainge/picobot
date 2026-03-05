@@ -167,10 +167,11 @@ class EvalRunner:
                 model=defaults.model,
                 max_iterations=task.max_iterations,
                 max_tokens=defaults.max_tokens,
-                restrict_to_workspace=False,
+                restrict_to_workspace=True,
                 token_budget=defaults.token_budget,
                 brave_api_key=brave_key,
                 firecrawl_api_key=firecrawl_key,
+                max_subagent_depth=1,
             )
 
             # Replace ~/workspace references with actual workspace path
