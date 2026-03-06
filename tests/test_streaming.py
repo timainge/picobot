@@ -319,15 +319,19 @@ async def test_process_direct_no_event_unchanged(tmp_path):
 
 
 def test_make_event_handler_none_when_both_off():
-    """Returns None when both show_tools and stream are off."""
+    """Handler always returned now (reads DisplayMode live); verify it's callable."""
     from picobot.cli.commands import _make_event_handler
-    assert _make_event_handler(show_tools=False, stream=False) is None
+    from picobot.cli.repl_commands import DisplayMode
+    handler = _make_event_handler(DisplayMode(show_tools=False, stream=False))
+    assert handler is not None
+    assert callable(handler)
 
 
 def test_make_event_handler_returns_callable():
     """Returns an async callable when either flag is on."""
     from picobot.cli.commands import _make_event_handler
-    handler = _make_event_handler(show_tools=True, stream=False)
+    from picobot.cli.repl_commands import DisplayMode
+    handler = _make_event_handler(DisplayMode(show_tools=True, stream=False))
     assert handler is not None
     assert callable(handler)
 
@@ -335,7 +339,8 @@ def test_make_event_handler_returns_callable():
 async def test_event_handler_show_tools_only():
     """show_tools handler processes ToolCallStart/Done, ignores TextDelta."""
     from picobot.cli.commands import _make_event_handler
-    handler = _make_event_handler(show_tools=True, stream=False)
+    from picobot.cli.repl_commands import DisplayMode
+    handler = _make_event_handler(DisplayMode(show_tools=True, stream=False))
 
     # Should not raise for text (just ignores it)
     await handler(TextDelta(text="hello"))
@@ -348,7 +353,8 @@ async def test_event_handler_show_tools_only():
 async def test_event_handler_stream_only():
     """stream handler processes TextDelta/ReasoningDelta, ignores tool events."""
     from picobot.cli.commands import _make_event_handler
-    handler = _make_event_handler(show_tools=False, stream=True)
+    from picobot.cli.repl_commands import DisplayMode
+    handler = _make_event_handler(DisplayMode(show_tools=False, stream=True))
 
     await handler(TextDelta(text="streaming..."))
     await handler(ReasoningDelta(text="thinking..."))

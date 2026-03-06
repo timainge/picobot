@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 from pathlib import Path
 
 import numpy as np
@@ -317,12 +318,21 @@ class EmbeddingIndex:
                 "uv pip install 'nomic[local]'"
             )
 
-        output = nomic_embed.text(
-            texts,
-            model="nomic-embed-text-v1.5",
-            task_type="search_document",
-            inference_mode=self.inference_mode,
-        )
+        # Suppress nomic's tqdm "Embedding texts: ..." progress bar
+        old_val = os.environ.get("TQDM_DISABLE")
+        os.environ["TQDM_DISABLE"] = "1"
+        try:
+            output = nomic_embed.text(
+                texts,
+                model="nomic-embed-text-v1.5",
+                task_type="search_document",
+                inference_mode=self.inference_mode,
+            )
+        finally:
+            if old_val is None:
+                os.environ.pop("TQDM_DISABLE", None)
+            else:
+                os.environ["TQDM_DISABLE"] = old_val
         return np.array(output["embeddings"], dtype=np.float32)
 
     def _entry_to_text(self, entry: dict) -> str:

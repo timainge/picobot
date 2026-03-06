@@ -49,7 +49,7 @@ def test_daemon_status_no_pid():
 
 
 def test_agent_status():
-    s = AgentStatus(model="gpt-4", token_budget=128000, max_iterations=20, tools_available=["shell", "read"])
+    s = AgentStatus(model="gpt-4", token_budget=128000, max_iterations=200, tools_available=["shell", "read"])
     assert s.model == "gpt-4"
     assert len(s.tools_available) == 2
 
@@ -57,7 +57,7 @@ def test_agent_status():
 def test_status_response():
     s = StatusResponse(
         daemon=DaemonStatus(running=True, pid=100),
-        agent=AgentStatus(model="gpt-4", token_budget=128000, max_iterations=20),
+        agent=AgentStatus(model="gpt-4", token_budget=128000, max_iterations=200),
         sessions=SessionsSummary(active=1, total=5),
         subagents=SubagentsSummary(running=0, completed=3, failed=1),
         cron=CronSummary(enabled=2, disabled=0),
@@ -186,7 +186,7 @@ def test_model_serialization():
     """All models can be serialized to dict/JSON."""
     s = StatusResponse(
         daemon=DaemonStatus(running=False),
-        agent=AgentStatus(model="gpt-4", token_budget=128000, max_iterations=20),
+        agent=AgentStatus(model="gpt-4", token_budget=128000, max_iterations=200),
         sessions=SessionsSummary(active=0, total=0),
         subagents=SubagentsSummary(running=0, completed=0, failed=0),
         cron=CronSummary(enabled=0, disabled=0),

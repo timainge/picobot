@@ -74,7 +74,7 @@ def mock_services(tmp_path):
     config.workspace_path.mkdir()
     config.agents.defaults.model = "gpt-4"
     config.agents.defaults.token_budget = 128000
-    config.agents.defaults.max_tool_iterations = 20
+    config.agents.defaults.max_tool_iterations = 200
     config.model_dump.return_value = {
         "agents": {"defaults": {"model": "gpt-4"}},
         "providers": {"openai": {"api_key": "sk-1234567890abcdef"}},

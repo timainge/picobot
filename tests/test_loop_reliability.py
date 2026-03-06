@@ -610,3 +610,90 @@ def test_args_hash_stable():
 
     h3 = _args_hash({"path": "/tmp/other.txt"})
     assert h1 != h3
+
+
+# ===========================================================================
+# Progress Gate
+# ===========================================================================
+
+
+class TestHasRecentProgress:
+    """Tests for AgentLoop._has_recent_progress()."""
+
+    def test_empty_log(self):
+        from picobot.agent.loop import AgentLoop
+        assert AgentLoop._has_recent_progress([]) is False
+
+    def test_all_success(self):
+        from picobot.agent.loop import AgentLoop
+        log = [
+            {"tool": "read_file", "args": {}, "result": "file contents here"},
+            {"tool": "write_file", "args": {}, "result": "Written OK"},
+            {"tool": "exec", "args": {}, "result": "exit code 0"},
+        ]
+        assert AgentLoop._has_recent_progress(log) is True
+
+    def test_all_errors(self):
+        from picobot.agent.loop import AgentLoop
+        log = [
+            {"tool": "read_file", "args": {}, "result": "Error executing read_file: file not found"},
+            {"tool": "write_file", "args": {}, "result": "Error executing write_file: permission denied"},
+            {"tool": "exec", "args": {}, "result": "Error executing exec: timeout"},
+        ]
+        assert AgentLoop._has_recent_progress(log) is False
+
+    def test_mixed_recent(self):
+        from picobot.agent.loop import AgentLoop
+        log = [
+            {"tool": "read_file", "args": {}, "result": "Error executing read_file: not found"},
+            {"tool": "exec", "args": {}, "result": "Error executing exec: timeout"},
+            {"tool": "write_file", "args": {}, "result": "Written OK"},
+        ]
+        assert AgentLoop._has_recent_progress(log) is True
+
+    def test_lookback_parameter(self):
+        from picobot.agent.loop import AgentLoop
+        log = [
+            {"tool": "exec", "args": {}, "result": "success"},  # old
+            {"tool": "read_file", "args": {}, "result": "Error executing read_file: fail"},
+            {"tool": "read_file", "args": {}, "result": "Error executing read_file: fail"},
+        ]
+        # lookback=2 should only see the last 2 (both errors)
+        assert AgentLoop._has_recent_progress(log, lookback=2) is False
+        # lookback=3 should see the success too
+        assert AgentLoop._has_recent_progress(log, lookback=3) is True
+
+
+async def test_progress_gate_nudges_when_not_done(tmp_path):
+    """When the LLM stops past soft_limit and objective isn't done, inject a nudge."""
+    from picobot.agent.loop import AgentLoop
+
+    call_count = 0
+
+    class GateProvider(LLMProvider):
+        async def chat(self, messages, **kwargs):
+            nonlocal call_count
+            call_count += 1
+            # Check call: "is objective complete?" → NO
+            if kwargs.get("max_tokens") == 20:
+                return LLMResponse(content="NO", finish_reason="stop")
+            if call_count <= 1:
+                # First call: stop without tool calls (triggers gate)
+                return LLMResponse(content="I think I'm done", finish_reason="stop")
+            # After nudge: finish for real
+            return LLMResponse(content="Actually finished now", finish_reason="stop")
+
+        def get_default_model(self):
+            return "mock/model"
+
+    provider = GateProvider()
+    loop = AgentLoop(
+        provider=provider,
+        workspace=tmp_path,
+        max_iterations=200,
+        soft_limit=1,  # fire gate immediately
+    )
+    response = await loop.process_direct("do something complex", "test:gate")
+    assert str(response) == "Actually finished now"
+    # Should have had at least 3 calls: initial stop, objective check, continue
+    assert call_count >= 3

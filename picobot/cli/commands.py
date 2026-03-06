@@ -15,6 +15,7 @@ import typer
 from prompt_toolkit import PromptSession
 from prompt_toolkit.formatted_text import HTML
 from prompt_toolkit.history import FileHistory
+from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.patch_stdout import patch_stdout
 from rich.console import Console
 from rich.markdown import Markdown
@@ -28,6 +29,14 @@ from picobot.agent.events import (
     TextDelta,
     ToolCallDone,
     ToolCallStart,
+)
+from picobot.cli.references import extract_references, format_context_blocks, resolve_references
+from picobot.cli.repl_commands import (
+    REPL_COMMANDS,
+    DisplayMode,
+    PicobotCompleter,
+    ReplContext,
+    dispatch_command,
 )
 
 app = typer.Typer(
@@ -124,7 +133,7 @@ def _restore_terminal() -> None:
         pass
 
 
-def _init_prompt_session() -> None:
+def _init_prompt_session(workspace: Path | None = None, kb_base: Path | None = None) -> None:
     """Create the prompt_toolkit session with persistent file history."""
     global _PROMPT_SESSION, _SAVED_TERM_ATTRS
 
@@ -137,10 +146,19 @@ def _init_prompt_session() -> None:
     history_file = Path.home() / ".picobot" / "history" / "cli_history"
     history_file.parent.mkdir(parents=True, exist_ok=True)
 
+    kb = KeyBindings()
+
+    @kb.add("escape", "enter")
+    def _submit(event):
+        event.current_buffer.validate_and_handle()
+
     _PROMPT_SESSION = PromptSession(
         history=FileHistory(str(history_file)),
         enable_open_in_editor=False,
-        multiline=False,
+        multiline=True,
+        key_bindings=kb,
+        completer=PicobotCompleter(REPL_COMMANDS, workspace=workspace, kb_base=kb_base),
+        complete_while_typing=False,
     )
 
 
@@ -154,39 +172,35 @@ def _print_agent_response(response, render_markdown: bool) -> None:
     console.print()
 
 
-def _make_event_handler(show_tools: bool, stream: bool) -> EventCallback:
-    """Build an event callback for the agent loop, or None if no display features are active."""
-    if not show_tools and not stream:
-        return None
-
+def _make_event_handler(mode: DisplayMode) -> EventCallback:
+    """Build an event callback that reads display flags from DisplayMode live."""
     _started_streaming = False
 
     async def handler(event: LoopEvent) -> None:
         nonlocal _started_streaming
 
-        if isinstance(event, TextDelta) and stream:
+        if isinstance(event, TextDelta) and mode.stream:
             if not _started_streaming:
                 console.print(f"\n[cyan]{__logo__} picobot[/cyan]")
                 _started_streaming = True
             console.print(Text(event.text), end="")
 
-        elif isinstance(event, ReasoningDelta) and stream:
+        elif isinstance(event, ReasoningDelta) and mode.stream:
             if not _started_streaming:
                 console.print(f"\n[cyan]{__logo__} picobot[/cyan]")
                 _started_streaming = True
             console.print(Text(event.text, style="dim italic"), end="")
 
-        elif isinstance(event, ToolCallStart) and show_tools:
+        elif isinstance(event, ToolCallStart) and mode.show_tools:
             args_preview = json.dumps(event.arguments, ensure_ascii=False)
             if len(args_preview) > 200:
                 args_preview = args_preview[:200] + "..."
             console.print(f"  [dim]> {event.name}({args_preview})[/dim]")
 
-        elif isinstance(event, ToolCallDone) and show_tools:
+        elif isinstance(event, ToolCallDone) and mode.show_tools:
             result_preview = event.result
             if len(result_preview) > 300:
                 result_preview = result_preview[:300] + "..."
-            # Collapse to single line for compact display
             result_preview = result_preview.replace("\n", " ")
             console.print(f"  [dim]  = {result_preview}[/dim]")
 
@@ -197,14 +211,19 @@ def _is_exit_command(command: str) -> bool:
     return command.lower() in EXIT_COMMANDS
 
 
-async def _read_interactive_input_async() -> str:
+async def _read_interactive_input_async(context_info: str = "") -> str:
     """Read user input using prompt_toolkit."""
     if _PROMPT_SESSION is None:
         raise RuntimeError("Call _init_prompt_session() first")
+    prompt_parts = []
+    if context_info:
+        prompt_parts.append(f"<ansibrightblack>{context_info}</ansibrightblack> ")
+    prompt_parts.append("<b fg='ansiblue'>You:</b> ")
     try:
         with patch_stdout():
             return await _PROMPT_SESSION.prompt_async(
-                HTML("<b fg='ansiblue'>You:</b> "),
+                HTML("".join(prompt_parts)),
+                prompt_continuation=HTML("<ansibrightblack>... </ansibrightblack>"),
             )
     except EOFError as exc:
         raise KeyboardInterrupt from exc
@@ -639,6 +658,7 @@ def agent(
     show_tools: bool = typer.Option(False, "--show-tools/--no-show-tools", help="Show tool calls inline"),
     stream: bool = typer.Option(False, "--stream/--no-stream", help="Stream LLM output"),
     max_tokens: int = typer.Option(None, "--max-tokens", help="Max tokens per LLM response (overrides config)"),
+    max_turns: int = typer.Option(None, "--max-turns", help="Max tool iterations (overrides config)"),
 ):
     """Interact with the agent directly."""
     from loguru import logger
@@ -675,11 +695,13 @@ def agent(
         session_id = f"cli:{session_id}"
 
     effective_max_tokens = max_tokens if max_tokens is not None else config.agents.defaults.max_tokens
+    effective_max_iterations = max_turns if max_turns is not None else config.agents.defaults.max_tool_iterations
     mcp_servers, mcp_security = _mcp_config_to_dicts(config)
 
     agent_loop = AgentLoop(
         provider=provider,
         workspace=config.workspace_path,
+        max_iterations=effective_max_iterations,
         max_tokens=effective_max_tokens,
         brave_api_key=config.tools.web.search.api_key or None,
         firecrawl_api_key=config.tools.web.firecrawl.api_key or None,
@@ -696,7 +718,8 @@ def agent(
         plugins_disabled=config.plugins.disabled,
     )
 
-    on_event = _make_event_handler(show_tools, stream)
+    display_mode = DisplayMode(show_tools=show_tools, stream=stream, logs=logs)
+    on_event = _make_event_handler(display_mode)
 
     # Console notification when sub-agents complete
     def _on_subagent_complete(label: str, result: str) -> None:
@@ -705,25 +728,18 @@ def agent(
     agent_loop.subagents.on_complete = _on_subagent_complete
 
     def _thinking_ctx():
-        if logs or stream or on_event:
+        if display_mode.logs or display_mode.stream or display_mode.show_tools:
             from contextlib import nullcontext
             return nullcontext()
         return console.status("[dim]picobot is thinking...[/dim]", spinner="dots")
 
     async def _run_turn(user_input: str) -> None:
         """Run one agent turn with appropriate display."""
-        if on_event:
-            with _thinking_ctx():
-                response = await agent_loop.process_direct(user_input, session_id, on_event=on_event)
-            if stream:
-                # Text was already streamed — just add a trailing newline
-                console.print()
-            else:
-                # show-tools only, no streaming — still need to print the response
-                _print_agent_response(response, render_markdown=markdown)
+        with _thinking_ctx():
+            response = await agent_loop.process_direct(user_input, session_id, on_event=on_event)
+        if display_mode.stream:
+            console.print()
         else:
-            with _thinking_ctx():
-                response = await agent_loop.process_direct(user_input, session_id)
             _print_agent_response(response, render_markdown=markdown)
 
     if message:
@@ -735,8 +751,16 @@ def agent(
 
         asyncio.run(_run_message())
     else:
-        _init_prompt_session()
-        console.print(f"{__logo__} Interactive mode (type [bold]exit[/bold] or [bold]Ctrl+C[/bold] to quit)\n")
+        kb_base = config.workspace_path / "knowledge"
+        _init_prompt_session(workspace=config.workspace_path, kb_base=kb_base)
+        console.print(f"{__logo__} Interactive mode ([bold]Esc+Enter[/bold] to send, [bold]/help[/bold] for commands, [bold]exit[/bold] to quit)\n")
+
+        repl_ctx = ReplContext(
+            display_mode=display_mode,
+            agent_loop=agent_loop,
+            session_id=session_id,
+            console=console,
+        )
 
         def _exit_on_sigint(signum, frame):
             _restore_terminal()
@@ -758,7 +782,14 @@ def agent(
                 while True:
                     try:
                         _flush_pending_tty_input()
-                        user_input = await _read_interactive_input_async()
+                        ctx_tokens = agent_loop.last_context_tokens
+                        budget = agent_loop.budget.budget
+                        if ctx_tokens > 0:
+                            pct = int(ctx_tokens * 100 / budget)
+                            ctx_info = f"[{ctx_tokens // 1000}k/{budget // 1000}k {pct}%]"
+                        else:
+                            ctx_info = ""
+                        user_input = await _read_interactive_input_async(ctx_info)
                         command = user_input.strip()
                         if not command:
                             continue
@@ -767,6 +798,21 @@ def agent(
                             _restore_terminal()
                             console.print("\nGoodbye!")
                             break
+
+                        # Slash command dispatch
+                        if command.startswith("/") and command.split()[0].lower() not in EXIT_COMMANDS:
+                            await dispatch_command(command, repl_ctx)
+                            continue
+
+                        # @ reference resolution
+                        refs = extract_references(user_input)
+                        if refs:
+                            resolved = await resolve_references(
+                                refs, config.workspace_path,
+                                kb=agent_loop._kb if hasattr(agent_loop, '_kb') else None,
+                                path_guard=agent_loop.path_guard if hasattr(agent_loop, 'path_guard') else None,
+                            )
+                            user_input = format_context_blocks(resolved, user_input)
 
                         await _run_turn(user_input)
                     except KeyboardInterrupt:

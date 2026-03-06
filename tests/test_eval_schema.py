@@ -59,7 +59,7 @@ def test_eval_task_minimal():
     assert task.title == "Simple arithmetic"
     assert task.instruction == "What is 6 times 7?"
     assert task.timeout_seconds == 120
-    assert task.max_iterations == 20
+    assert task.max_iterations == 200
     assert task.tags == []
     assert task.setup == []
     assert task.teardown == []

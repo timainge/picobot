@@ -12,7 +12,7 @@ class AgentDefaults(BaseModel):
     model: str = "openai/gpt-5.2-mini"
     max_tokens: int = 8192
     temperature: float = 0.7
-    max_tool_iterations: int = 20
+    max_tool_iterations: int = 200
     max_subagent_depth: int = 2
     token_budget: int = 128000
     max_history_messages: int = 50

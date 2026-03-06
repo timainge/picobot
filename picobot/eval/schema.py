@@ -51,7 +51,7 @@ class EvalTask(BaseModel):
     instruction: str                  # the prompt sent to the agent
     grader: GraderConfig
     timeout_seconds: int = 120
-    max_iterations: int = 20
+    max_iterations: int = 200
     tags: list[str] = Field(default_factory=list)
     setup: list[SetupStep] = Field(default_factory=list)
     teardown: list[str] = Field(default_factory=list)  # shell commands

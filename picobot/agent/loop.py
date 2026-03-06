@@ -84,7 +84,8 @@ class AgentLoop:
         provider: LLMProvider,
         workspace: Path,
         model: str | None = None,
-        max_iterations: int = 20,
+        max_iterations: int = 200,
+        soft_limit: int = 20,
         max_tokens: int = 8192,
         brave_api_key: str | None = None,
         exec_config: Any = None,
@@ -107,6 +108,7 @@ class AgentLoop:
         self.workspace = workspace
         self.model = model or provider.get_default_model()
         self.max_iterations = max_iterations
+        self.soft_limit = soft_limit
         self.max_tokens = max_tokens
         self.brave_api_key = brave_api_key
         self.exec_config = exec_config or ExecToolConfig()
@@ -120,6 +122,7 @@ class AgentLoop:
 
         self.budget = TokenBudget(budget=token_budget)
         self.max_history_messages = max_history_messages
+        self.last_context_tokens: int = 0  # estimated tokens used in last turn
 
         self.path_guard = PathGuard(
             workspace=workspace,
@@ -377,6 +380,44 @@ class AgentLoop:
             cost_usd=0.0,  # streaming doesn't get cost from LiteLLM directly
         )
 
+    @staticmethod
+    def _has_recent_progress(tool_call_log: list[dict], lookback: int = 3) -> bool:
+        """Return True if any of the last `lookback` tool calls succeeded (no error)."""
+        recent = tool_call_log[-lookback:] if tool_call_log else []
+        for entry in recent:
+            result = entry.get("result", "")
+            if not result.startswith("Error executing "):
+                return True
+        return False
+
+    async def _check_objective_done(self, messages: list[dict], original_request: str) -> bool:
+        """Lightweight LLM call to check if the objective is complete."""
+        check_messages = [
+            {"role": "system", "content": "You are a task completion checker. Reply YES or NO only."},
+            {"role": "user", "content": (
+                f"Original request: {original_request}\n\n"
+                f"The agent has been working and now stopped producing tool calls. "
+                f"Based on the conversation, is the objective complete?\n"
+                f"Reply YES or NO only."
+            )},
+        ]
+        # Include a summary of recent assistant messages for context
+        for msg in messages[-6:]:
+            if msg.get("role") in ("assistant", "tool"):
+                check_messages.append({"role": "user", "content": f"[{msg['role']}]: {str(msg.get('content', ''))[:500]}"})
+        try:
+            response = await self.provider.chat(
+                messages=check_messages,
+                tools=[],
+                model=self.model,
+                max_tokens=20,
+            )
+            answer = (response.content or "").strip().upper()
+            return answer.startswith("YES")
+        except Exception as exc:
+            logger.warning(f"Objective check failed: {exc}")
+            return True  # assume done on error to avoid infinite loops
+
     async def process_direct(
         self,
         content: str,
@@ -448,6 +489,9 @@ class AgentLoop:
         last_tool_sig: str | None = None
         # Tool call log for eval grading
         tool_call_log: list[dict] = []
+        # Progress gate tracking
+        no_progress_turns = 0
+        objective_check_fired = False
 
         # Connect MCP servers and register proxy tools
         if self.mcp_manager is not None:
@@ -485,6 +529,7 @@ class AgentLoop:
                 # Token budget check: compress if nearing limit
                 if self.budget.should_compress(messages):
                     messages = self.budget.compress_history(messages)
+                self.last_context_tokens = self.budget.estimate_tokens(messages)
 
                 # Get LLM response with retry logic
                 try:
@@ -574,6 +619,19 @@ class AgentLoop:
                         messages = self.context.add_tool_result(
                             messages, tool_call.id, tool_call.name, result,
                         )
+
+                    # Stuck detection past soft_limit
+                    if iteration >= self.soft_limit:
+                        if self._has_recent_progress(tool_call_log):
+                            no_progress_turns = 0
+                        else:
+                            no_progress_turns += 1
+                            if no_progress_turns >= 5:
+                                logger.warning(f"No progress for {no_progress_turns} turns past soft_limit — forcing stop")
+                                final_content = response.content or "Stopped: no progress after multiple attempts."
+                                break
+                            elif no_progress_turns >= 3:
+                                messages.append({"role": "user", "content": "[System: No progress in recent turns. Wrap up or try a different approach.]"})
                 else:
                     # Stop hook: prevent premature exit when sub-agents are running
                     if not stop_hook_fired and self.subagents.get_running_count() > 0:
@@ -591,6 +649,17 @@ class AgentLoop:
                         messages.append({"role": "user", "content": nudge})
                         logger.info(f"Stop hook fired: {self.subagents.get_running_count()} sub-agents still running")
                         continue
+
+                    # Progress gate: past soft_limit, check if objective is truly done
+                    if iteration >= self.soft_limit and not objective_check_fired:
+                        objective_check_fired = True
+                        done = await self._check_objective_done(messages, content)
+                        if not done:
+                            logger.info(f"Objective check at iteration {iteration}: NOT done, nudging to continue")
+                            if response.content:
+                                messages.append({"role": "assistant", "content": response.content})
+                            messages.append({"role": "user", "content": "[System: The objective does not appear complete. Continue working on the original request.]"})
+                            continue
 
                     final_content = response.content
                     break
