@@ -15,7 +15,7 @@ status: active
 
 - [x] Create SearchTool in `picobot/agent/tools/search.py` that wraps `KnowledgeBase.search()`. Follow the pattern in `picobot/agent/tools/knowledge.py` (extends `Tool` base class). Tool name: `"search"`. Description: `"Search the knowledge base and workspace files. Use this to find existing knowledge before creating new entries, and to discover relevant context."` Parameters: `query` (string, required — "Plain text search query"), `scope` (string, optional — "Search scope: 'knowledge' (default) or a relative directory path"). The `execute()` method calls `self._kb.search(query, topic=None)` (scope filtering comes in phase 4). Register it in `picobot/agent/loop.py:_register_default_tools()` alongside the existing `kb` tool. Add `"search"` to `_OPTIONAL_TOOLS` in `picobot/agent/subagent.py:200`. Done: `search(query="test")` returns hybrid search results from `knowledge/`. [id: create-search-tool]
 
-- [ ] Add tests for SearchTool in `tests/test_search_tool.py`. Cover: basic query returns results, scope parameter filters correctly, empty query returns helpful message, tool schema matches expected signature. [depends: create-search-tool] [id: test-search-tool]
+- [x] Add tests for SearchTool in `tests/test_search_tool.py`. Cover: basic query returns results, scope parameter filters correctly, empty query returns helpful message, tool schema matches expected signature. [depends: create-search-tool] [id: test-search-tool]
 
 ### Phase 2: Update prompts and skills (soft migration)
 
