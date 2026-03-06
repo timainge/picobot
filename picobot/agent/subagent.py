@@ -17,7 +17,6 @@ from picobot.agent.registry import SubagentRegistry
 from picobot.agent.tool_groups import ToolGroupRegistry
 from picobot.agent.tools.browser import PLAYWRIGHT_AVAILABLE
 from picobot.agent.tools.filesystem import EditFileTool, ListDirTool, ReadFileTool, WriteFileTool
-from picobot.agent.tools.knowledge import KBTool
 from picobot.agent.tools.pathguard import PathGuard
 from picobot.agent.tools.registry import ToolRegistry
 from picobot.agent.tools.shell import ExecTool
@@ -197,7 +196,7 @@ class SubagentManager:
     # Tools that are always registered for sub-agents (core set)
     _CORE_TOOLS = {"read_file", "write_file", "edit_file", "list_dir", "exec"}
     # Optional tools that can be requested via extra_tools param
-    _OPTIONAL_TOOLS = {"web_search", "web_fetch", "kb", "search", "tool_search", "browser", "spawn"}
+    _OPTIONAL_TOOLS = {"web_search", "web_fetch", "search", "tool_search", "browser", "spawn"}
 
     async def _run_subagent(self, task_id: str, task: str, label: str, depth: int, extra_tools: list[str] | None = None) -> None:
         """Execute the subagent task."""
@@ -230,8 +229,6 @@ class SubagentManager:
                 tools.register(WebSearchTool(api_key=self.brave_api_key))
             if "web_fetch" in requested_extras:
                 tools.register(WebFetchTool())
-            if "kb" in requested_extras:
-                tools.register(KBTool(workspace=self.workspace))
             if "tool_search" in requested_extras:
                 kb = KnowledgeBase(workspace=self.workspace)
                 tg_registry = ToolGroupRegistry(kb, mcp_manager=self.mcp_manager)

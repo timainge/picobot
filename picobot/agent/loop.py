@@ -26,11 +26,10 @@ from picobot.agent.tool_groups import ToolGroupRegistry
 from picobot.agent.tools.browser import PLAYWRIGHT_AVAILABLE
 from picobot.agent.tools.cron import CronTool
 from picobot.agent.tools.filesystem import EditFileTool, ListDirTool, ReadFileTool, WriteFileTool
-from picobot.agent.tools.knowledge import KBTool
-from picobot.agent.tools.search import SearchTool
 from picobot.agent.tools.mcp_client import MCP_AVAILABLE, MCPClientManager
 from picobot.agent.tools.pathguard import PathGuard
 from picobot.agent.tools.registry import ToolRegistry
+from picobot.agent.tools.search import SearchTool
 from picobot.agent.tools.shell import ExecTool
 from picobot.agent.tools.spawn import SpawnTool
 from picobot.agent.tools.subagent_status import CheckSubagentsTool
@@ -218,7 +217,6 @@ class AgentLoop:
             session_key=self.subagents._session_key,
         ))
 
-        self.tools.register(KBTool(workspace=self.workspace))
         self.tools.register(SearchTool(workspace=self.workspace))
 
         if self.browser_manager is not None:
