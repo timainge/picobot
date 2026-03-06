@@ -12,7 +12,7 @@ from typing import Any, Callable
 from loguru import logger
 
 from picobot.agent.context import ContextBuilder
-from picobot.agent.knowledge import KnowledgeBase
+from picobot.agent.knowledge import WorkspaceIndex
 from picobot.agent.registry import SubagentRegistry
 from picobot.agent.tool_groups import ToolGroupRegistry
 from picobot.agent.tools.browser import PLAYWRIGHT_AVAILABLE
@@ -230,7 +230,7 @@ class SubagentManager:
             if "web_fetch" in requested_extras:
                 tools.register(WebFetchTool())
             if "tool_search" in requested_extras:
-                kb = KnowledgeBase(workspace=self.workspace)
+                kb = WorkspaceIndex(workspace=self.workspace)
                 tg_registry = ToolGroupRegistry(kb, mcp_manager=self.mcp_manager)
                 tools.register(ToolSearchTool(
                     tool_group_registry=tg_registry,

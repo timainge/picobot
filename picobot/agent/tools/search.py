@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Any
 
-from picobot.agent.knowledge import KnowledgeBase
+from picobot.agent.knowledge import WorkspaceIndex
 from picobot.agent.tools.base import Tool
 
 
@@ -11,7 +11,7 @@ class SearchTool(Tool):
     """Tool for searching the knowledge base and workspace files."""
 
     def __init__(self, workspace: Path, base_path: Path | None = None):
-        self._kb = KnowledgeBase(base_path=base_path, workspace=workspace)
+        self._kb = WorkspaceIndex(base_path=base_path, workspace=workspace)
 
     @property
     def name(self) -> str:

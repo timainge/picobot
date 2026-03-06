@@ -11,7 +11,7 @@ from picobot.api.routes import router as api_router
 from picobot.api.websocket import websocket_handler
 
 if TYPE_CHECKING:
-    from picobot.agent.knowledge import KnowledgeBase
+    from picobot.agent.knowledge import WorkspaceIndex
     from picobot.agent.loop import AgentLoop
     from picobot.api.events import EventBus
     from picobot.config.schema import Config
@@ -23,7 +23,7 @@ def create_api_app(
     agent_loop: AgentLoop,
     session_manager: SessionManager,
     cron_service: CronService | None,
-    kb: KnowledgeBase,
+    kb: WorkspaceIndex,
     event_bus: EventBus,
     config: Config,
     *,

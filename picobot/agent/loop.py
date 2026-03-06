@@ -18,7 +18,7 @@ from picobot.agent.events import (
     ToolCallDone,
     ToolCallStart,
 )
-from picobot.agent.knowledge import KnowledgeBase
+from picobot.agent.knowledge import WorkspaceIndex
 from picobot.agent.plugins import discover_tool_plugins
 from picobot.agent.result import AgentResult
 from picobot.agent.subagent import SubagentManager
@@ -148,8 +148,8 @@ class AgentLoop:
             workspace, max_history_messages=max_history_messages,
         )
         self.tools = ToolRegistry()
-        self._kb = KnowledgeBase(workspace=workspace)
-        self.tool_group_registry = ToolGroupRegistry(self._kb)
+        self._index = WorkspaceIndex(workspace=workspace)
+        self.tool_group_registry = ToolGroupRegistry(self._index)
 
         # MCP client manager (lazy connect on first use)
         self.mcp_manager: MCPClientManager | None = None
@@ -507,7 +507,7 @@ class AgentLoop:
                     for sname in self.mcp_manager._connected
                 }
                 if connected:
-                    sync_mcp_descriptors(connected, self._kb.base)
+                    sync_mcp_descriptors(connected, self._index.base)
             except Exception as e:
                 logger.error(f"MCP initialization failed: {e}")
 

@@ -586,8 +586,8 @@ After completing active tasks above, briefly reflect:
             console.print(f"  [dim]Created {filename}[/dim]")
 
     # Knowledge base
-    from picobot.agent.knowledge import KnowledgeBase
-    kb = KnowledgeBase(workspace=workspace)
+    from picobot.agent.knowledge import WorkspaceIndex
+    kb = WorkspaceIndex(workspace=workspace)
     kb.ensure_structure()
     kb.ensure_sharing_yaml()
     console.print("  [dim]Created knowledge/ directory[/dim]")
@@ -905,7 +905,7 @@ def serve(
     """Start the universal API server."""
     import uvicorn
 
-    from picobot.agent.knowledge import KnowledgeBase
+    from picobot.agent.knowledge import WorkspaceIndex
     from picobot.agent.loop import AgentLoop
     from picobot.api.app import create_api_app
     from picobot.api.auth import load_or_create_token
@@ -942,7 +942,7 @@ def serve(
         plugins_disabled=config.plugins.disabled,
     )
 
-    kb = KnowledgeBase(workspace=config.workspace_path)
+    kb = WorkspaceIndex(workspace=config.workspace_path)
     event_bus = EventBus()
 
     # Wire cron jobs through the agent loop
@@ -1109,7 +1109,7 @@ async def _daemon_main(shutdown_event: asyncio.Event, serve_opts: dict | None = 
         # Full agent loop + API server mode
         import uvicorn
 
-        from picobot.agent.knowledge import KnowledgeBase
+        from picobot.agent.knowledge import WorkspaceIndex
         from picobot.agent.loop import AgentLoop
         from picobot.api.app import create_api_app
         from picobot.api.auth import load_or_create_token
@@ -1143,7 +1143,7 @@ async def _daemon_main(shutdown_event: asyncio.Event, serve_opts: dict | None = 
             mcp_security_config=mcp_security,
             plugins_disabled=config.plugins.disabled,
         )
-        kb = KnowledgeBase(workspace=config.workspace_path)
+        kb = WorkspaceIndex(workspace=config.workspace_path)
         event_bus = EventBus()
 
         async def _on_cron_job(job):
@@ -1434,12 +1434,12 @@ def kb_sync(
     remote: str = typer.Option(None, "--remote", "-r", help="Git remote URL for KB sync"),
 ):
     """Sync the knowledge base with a git remote."""
-    from picobot.agent.knowledge import KnowledgeBase
+    from picobot.agent.knowledge import WorkspaceIndex
     from picobot.config.loader import load_config
 
     config = load_config()
     workspace = config.workspace_path
-    kb = KnowledgeBase(workspace=workspace)
+    kb = WorkspaceIndex(workspace=workspace)
 
     effective_remote = remote or config.knowledge.remote
     result = kb.sync(remote=effective_remote)
@@ -1451,7 +1451,7 @@ def kb_reindex(
     force: bool = typer.Option(False, "--force", "-f", help="Force full rebuild including HyPE regeneration"),
 ):
     """Rebuild KB search indexes (FTS5 + embeddings + HyPE questions)."""
-    from picobot.agent.knowledge import KnowledgeBase
+    from picobot.agent.knowledge import WorkspaceIndex
     from picobot.config.loader import load_config
 
     config = load_config()
@@ -1459,7 +1459,7 @@ def kb_reindex(
     emb = config.knowledge.embeddings
     data_dir = Path("~/.picobot/data").expanduser()
 
-    kb = KnowledgeBase(
+    kb = WorkspaceIndex(
         workspace=workspace,
         data_dir=data_dir,
         inference_mode=emb.inference_mode,

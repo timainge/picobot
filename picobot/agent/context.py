@@ -6,7 +6,7 @@ import platform
 from pathlib import Path
 from typing import Any
 
-from picobot.agent.knowledge import KnowledgeBase
+from picobot.agent.knowledge import WorkspaceIndex
 from picobot.agent.skills import SkillsLoader
 from picobot.agent.tool_groups import ToolGroupRegistry
 
@@ -23,7 +23,7 @@ class ContextBuilder:
 
     def __init__(self, workspace: Path):
         self.workspace = workspace
-        self.knowledge = KnowledgeBase(workspace=workspace)
+        self.index = WorkspaceIndex(workspace=workspace)
         self.skills = SkillsLoader(workspace)
 
     def build_system_prompt(self, skill_names: list[str] | None = None) -> str:
@@ -47,12 +47,12 @@ class ContextBuilder:
             parts.append(bootstrap)
 
         # Knowledge base context
-        kb_context = self.knowledge.get_context_summary()
+        kb_context = self.index.get_context_summary()
         if kb_context:
             parts.append(f"# Knowledge Base\n\n{kb_context}")
 
         # Tool groups available on demand
-        tg_registry = ToolGroupRegistry(self.knowledge)
+        tg_registry = ToolGroupRegistry(self.index)
         summaries = tg_registry.list_summaries()
         if summaries:
             tg_lines = ["The following tool groups can be loaded on demand using tool_search:\n"]

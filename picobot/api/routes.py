@@ -4,7 +4,7 @@ Services are accessed via request.app.state (wired by Task F):
   - app.state.agent_loop     — AgentLoop
   - app.state.session_manager — SessionManager
   - app.state.cron_service   — CronService (may be None)
-  - app.state.kb             — KnowledgeBase
+  - app.state.kb             — WorkspaceIndex
   - app.state.config         — Config
 """
 
@@ -576,17 +576,44 @@ async def get_kb_entry(path: str, request: Request) -> KBEntryFull:
 
 @router.post("/api/v1/kb/entries", response_model=KBEntryInfo)
 async def store_kb_entry(request: Request, body: KBStoreRequest) -> KBEntryInfo:
-    kb = getattr(request.app.state, "kb", None)
-    if not kb:
-        raise HTTPException(status_code=503, detail="Knowledge base not available")
+    import re as _re
+    from datetime import datetime as _dt
 
-    result = kb.store(topic=body.topic, title=body.title, content=body.content, tags=body.tags)
-    if "Error" in result or "Possible duplicates" in result:
-        raise HTTPException(status_code=409, detail=result)
+    import yaml as _yaml
 
-    rel_path = result.removeprefix("Stored: ").strip()
-    file_path = kb.base / rel_path
-    info = _kb_path_to_entry_info(file_path, kb.base)
+    base = _get_kb_base(request)
+    topic_dir = base / body.topic
+    topic_dir.mkdir(parents=True, exist_ok=True)
+
+    # Slugify the title to build the filename
+    slug = body.title.lower()
+    slug = _re.sub(r"[^\w\s-]", "", slug)
+    slug = _re.sub(r"[\s_]+", "-", slug).strip("-")
+    slug = slug[:60] or "entry"
+    file_path = topic_dir / f"{slug}.md"
+
+    # Avoid overwriting: append -1, -2, ... if needed
+    if file_path.exists():
+        counter = 1
+        while file_path.exists():
+            file_path = topic_dir / f"{slug}-{counter}.md"
+            counter += 1
+
+    now = _dt.now().strftime("%Y-%m-%d")
+    tags = body.tags or []
+    frontmatter = _yaml.dump(
+        {"title": body.title, "topic": body.topic, "tags": tags, "created": now, "updated": now},
+        default_flow_style=False,
+        allow_unicode=True,
+    ).strip()
+    file_content = f"---\n{frontmatter}\n---\n\n# {body.title}\n\n{body.content}"
+
+    try:
+        file_path.write_text(file_content, encoding="utf-8")
+    except OSError as e:
+        raise HTTPException(status_code=500, detail=f"Failed to write entry: {e}")
+
+    info = _kb_path_to_entry_info(file_path, base)
     if not info:
         raise HTTPException(status_code=500, detail="Failed to read stored entry")
     return info
@@ -606,7 +633,7 @@ async def search_kb(request: Request, body: KBSearchRequest) -> KBSearchResponse
 
 
 def _kb_structured_search(kb: Any, query: str, topic: str | None) -> list[KBSearchResult]:
-    """Perform structured search using KnowledgeBase internals."""
+    """Perform structured search using WorkspaceIndex internals."""
     raw = kb._search_frontmatter(query, topic)
     if len(raw) < 3:
         fulltext = kb._search_fulltext(query, topic)
@@ -627,7 +654,7 @@ def _kb_structured_search(kb: Any, query: str, topic: str | None) -> list[KBSear
 
 
 def _kb_direct_search(base: Path, query: str, topic: str | None) -> list[KBSearchResult]:
-    """Fallback KB search without a live KnowledgeBase instance."""
+    """Fallback KB search without a live WorkspaceIndex instance."""
     terms = [t for t in query.lower().split() if len(t) >= 2]
     if not terms:
         return []
