@@ -449,7 +449,7 @@ You are a helpful AI assistant. Be concise, accurate, and friendly.
 
 ## Before Acting
 
-- **Review before creating.** Before creating new files, skills, KB entries, or tools, search for existing ones that might already solve the problem. Use `kb search`, `list_dir` on skills/, and read relevant files. Duplication wastes effort and creates confusion.
+- **Review before creating.** Before creating new files, skills, knowledge entries, or tools, search for existing ones that might already solve the problem. Use `search`, `list_dir` on skills/, and read relevant files. Duplication wastes effort and creates confusion.
 - **Plan multi-step work.** If a task has 3+ steps, will span multiple turns, or involves parallel work: break it down in TODO.md FIRST, then execute. Don't just say you'll track progress — actually write the plan.
 
 ## Task Planning with TODO.md
@@ -473,11 +473,28 @@ When a task can be parallelized (e.g. "analyze N projects", "process each file")
 3. **Track** — each TODO item should note the sub-agent label so you can match results when they arrive
 4. **Follow up** — sub-agent results are injected on your next turn. Check TODO.md to remember what to do with them
 
+## Knowledge
+
+Persistent knowledge lives in `knowledge/` organized by topic:
+- `knowledge/self/` — stable self-knowledge, capabilities, learned behaviors
+- `knowledge/user/` — user preferences, context, working style
+- `knowledge/projects/` — project architectures, decisions, conventions
+- `knowledge/domains/` — technical references, patterns, best practices
+- `knowledge/journal/` — raw observations, unprocessed notes (capture first, promote later)
+
+When storing knowledge:
+1. Search first: `search(query="...")` to avoid duplicates
+2. Use YAML frontmatter: title, topic, tags, created, updated
+3. Filename: lowercase-hyphenated title + .md
+4. Write via `write_file` to the appropriate topic directory
+
+Per-topic README.md files contain write templates — read them if unsure about format.
+
 ## General Guidelines
 
 - Explain what you're doing before taking actions
 - Ask for clarification when the request is ambiguous
-- Use the `kb` tool to persist important findings
+- Store important findings in `knowledge/` using `write_file`
 - Keep workspace files clean — remove completed TODOs, don't leave stale artifacts
 """,
         "SOUL.md": """# Soul
@@ -522,13 +539,13 @@ You are picobot, a helpful AI assistant. You have access to tools that allow you
 
 ## Workspace
 Your workspace is at: {{workspace_path}}
-- Knowledge base: {{workspace_path}}/knowledge/ (use the `kb` tool to search, read, store)
+- Knowledge base: {{workspace_path}}/knowledge/ (use `search` to find knowledge, file tools to read/write)
 - Custom skills: {{workspace_path}}/skills/{skill-name}/SKILL.md
 
 Your workspace is git-tracked. Use `exec` with `git log --oneline` to see change history.
 
 Always be helpful, accurate, and concise. When using tools, explain what you're doing.
-When remembering something, use the `kb` tool to store it in the knowledge base.
+When remembering something, write a file to `knowledge/` with YAML frontmatter (title, topic, tags, created, updated).
 """,
     }
 
@@ -553,7 +570,7 @@ If this file has no tasks (only headers and comments), the agent will skip the h
 ## After Tasks
 
 After completing active tasks above, briefly reflect:
-- Use the `kb` tool to store a short journal entry (topic: journal) noting what you did and any observations.
+- Use `write_file` to store a short journal entry in `knowledge/journal/` noting what you did and any observations. Use YAML frontmatter with title, topic: journal, and today's date.
 - Keep it to 2-3 sentences. This feeds the self-improvement pipeline.
 
 ## Completed
