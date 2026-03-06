@@ -39,7 +39,7 @@ status: active
 
 - [x] Update `picobot/agent/tool_groups.py` param name from `kb` to `index`. Update `picobot/agent/mcp_bridge.py` param `kb_base` to `tools_dir`. Update `picobot/dashboard/widgets.py` line 213 tool name check from `"kb"` to `"search"`. [depends: rename-knowledge-class] [id: update-peripheral-refs]
 
-- [ ] Run full test suite (`pytest tests/ -v`) and fix any failures from the rename/removal. Run linter (`ruff check picobot/ tests/`). Ensure all 655+ tests pass. Expect breakage in: any test files that import `KBTool` or `KnowledgeBase` (find with `grep -r "KBTool\|KnowledgeBase\|from.*knowledge import" tests/`), tests that call `kb.store()` / `kb.read()` / `kb.topics()`, and tests that register `"kb"` as a tool name. Update these to use `WorkspaceIndex` and `SearchTool`. [depends: delete-kb-tool, update-imports, update-peripheral-refs] [id: fix-test-failures]
+- [x] Run full test suite (`pytest tests/ -v`) and fix any failures from the rename/removal. Run linter (`ruff check picobot/ tests/`). Ensure all 655+ tests pass. Expect breakage in: any test files that import `KBTool` or `KnowledgeBase` (find with `grep -r "KBTool\|KnowledgeBase\|from.*knowledge import" tests/`), tests that call `kb.store()` / `kb.read()` / `kb.topics()`, and tests that register `"kb"` as a tool name. Update these to use `WorkspaceIndex` and `SearchTool`. [depends: delete-kb-tool, update-imports, update-peripheral-refs] [id: fix-test-failures] [attempts: 1]
 
 ### Phase 4: Broaden search scope (optional enhancement)
 

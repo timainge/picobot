@@ -4,7 +4,8 @@ import subprocess
 
 import yaml
 
-from picobot.agent.knowledge import KnowledgeBase
+from picobot.agent.knowledge import KnowledgeBase, WorkspaceIndex
+from tests.kb_helpers import write_kb_entry
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -152,7 +153,7 @@ def test_sync_commits_local_changes(tmp_path):
     kb.sync()
 
     # Add a new entry
-    kb.store("projects", "Test project", "A test project description.", tags=["test"])
+    write_kb_entry(kb.base, "projects", "Test project", "A test project description.", tags=["test"])
 
     # Second sync — should commit the new entry
     result = kb.sync()
@@ -399,35 +400,18 @@ def test_git_helper_returns_stdout(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# KBTool sync action
+# KBTool sync action — KBTool removed; sync is now a WorkspaceIndex method
 # ---------------------------------------------------------------------------
 
 
-async def test_kb_tool_sync_action(tmp_path):
-    from picobot.agent.tools.knowledge import KBTool
+def test_workspace_index_sync_action(tmp_path):
+    """WorkspaceIndex.sync() works without the KBTool wrapper."""
+    WorkspaceIndex(workspace=tmp_path).ensure_structure()
+    WorkspaceIndex(workspace=tmp_path).ensure_sharing_yaml()
 
-    KnowledgeBase(workspace=tmp_path).ensure_structure()
-    KnowledgeBase(workspace=tmp_path).ensure_sharing_yaml()
-
-    tool = KBTool(workspace=tmp_path)
-    result = await tool.execute(action="sync")
+    idx = WorkspaceIndex(workspace=tmp_path)
+    result = idx.sync()
     assert "Initialized git repo" in result or "No remote configured" in result
-
-
-async def test_kb_tool_sync_in_schema():
-    from picobot.agent.tools.knowledge import KBTool
-
-    tool = KBTool(workspace="/tmp")
-    schema = tool.to_schema()
-    actions = schema["function"]["parameters"]["properties"]["action"]["enum"]
-    assert "sync" in actions
-
-
-async def test_kb_tool_description_mentions_sync():
-    from picobot.agent.tools.knowledge import KBTool
-
-    tool = KBTool(workspace="/tmp")
-    assert "sync" in tool.description
 
 
 # ---------------------------------------------------------------------------
@@ -464,8 +448,8 @@ def test_private_topics_not_tracked(tmp_path):
     kb = _init_kb(tmp_path)
 
     # Store entries in both private and shared topics
-    kb.store("user", "Private info", "This is private user data.", tags=["private"])
-    kb.store("projects", "Public project", "This is a shared project.", tags=["shared"])
+    write_kb_entry(kb.base, "user", "Private info", "This is private user data.", tags=["private"])
+    write_kb_entry(kb.base, "projects", "Public project", "This is a shared project.", tags=["shared"])
 
     kb.sync()
 

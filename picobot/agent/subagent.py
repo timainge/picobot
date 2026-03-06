@@ -411,7 +411,7 @@ You are a sub-agent spawned to complete a focused task. Follow these rules:
             parts.append(bootstrap)
 
         # Knowledge base context
-        kb_context = ctx.knowledge.get_context_summary()
+        kb_context = ctx.index.get_context_summary()
         if kb_context:
             parts.append(f"# Knowledge Base\n\n{kb_context}")
 

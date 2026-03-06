@@ -299,7 +299,7 @@ def test_format_tool_summary():
 
     assert _format_tool_summary("read_file", {"path": "/home/user/project/file.md"}) == "file.md"
     assert _format_tool_summary("exec", {"command": "ls -la"}) == "ls -la"
-    assert _format_tool_summary("kb", {"action": "search", "topic": "self"}) == "search self"
+    assert _format_tool_summary("search", {"query": "self"}) == "self"
     assert _format_tool_summary("web_search", {"query": "python textual tutorial"}) == "python textual tutorial"
     assert _format_tool_summary("spawn", {"label": "research-task"}) == "research-task"
 
