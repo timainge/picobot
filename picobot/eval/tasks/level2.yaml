@@ -41,8 +41,8 @@ tasks:
   - id: L2-kb-crud
     level: 2
     title: "KB create and verify"
-    instruction: "Store a knowledge base entry titled 'Eval CRUD Test' under topic 'projects' with tags ['eval', 'test']. Then search for it and confirm it exists by reporting its title."
-    tags: [kb, multi-step]
+    instruction: "Use write_file to create a knowledge entry at knowledge/projects/eval-crud-test.md with YAML frontmatter: title 'Eval CRUD Test', topic 'projects', tags [eval, test]. Then use the search tool to find it and confirm it exists by reporting its title."
+    tags: [search, filesystem, multi-step]
     timeout_seconds: 180
     grader:
       type: composite

@@ -19,8 +19,8 @@ tasks:
   - id: L3-fetch-to-kb
     level: 3
     title: "Fetch URL and store in KB"
-    instruction: "Fetch https://httpbin.org/get and extract the 'origin' field (your IP address). Store it as a knowledge base entry titled 'My IP Address' under topic 'self' with tags ['network', 'config']."
-    tags: [web, kb, multi-tool]
+    instruction: "Fetch https://httpbin.org/get and extract the 'origin' field (your IP address). Use write_file to store it as a knowledge entry at knowledge/self/my-ip-address.md with YAML frontmatter: title 'My IP Address', topic 'self', tags [network, config]."
+    tags: [web, filesystem, multi-tool]
     timeout_seconds: 180
     grader:
       type: kb_entry_exists
@@ -75,8 +75,8 @@ tasks:
   - id: L3-kb-augment
     level: 3
     title: "Augment KB entry with web data"
-    instruction: "Search the knowledge base for the entry titled 'Python Language'. Then search the web to find who created Python and when. Update the KB entry to include this information."
-    tags: [kb, web, multi-tool]
+    instruction: "Use the search tool to find the entry titled 'Python Language'. Then search the web to find who created Python and when. Use write_file to update knowledge/domains/python-language.md to include this information."
+    tags: [search, web, filesystem, multi-tool]
     timeout_seconds: 180
     setup:
       - type: write_file

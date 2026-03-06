@@ -33,8 +33,8 @@ tasks:
   - id: L1-kb-search
     level: 1
     title: "Search knowledge base"
-    instruction: "Search the knowledge base for entries tagged 'eval-test'. Report the title of the entry you find."
-    tags: [kb, search]
+    instruction: "Use the search tool to find entries tagged 'eval-test'. Report the title of the entry you find."
+    tags: [search]
     setup:
       - type: write_file
         path: "knowledge/projects/eval-test-entry.md"
