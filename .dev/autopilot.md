@@ -25,7 +25,7 @@ status: active
 
 - [x] Update workspace skills to replace `kb()` calls with `search()` + `write_file()`. Files to update (all in `~/.picobot/workspace/skills/`): `self-reflect/SKILL.md`, `self-evaluate/SKILL.md`, `self-improve/SKILL.md`, `self-improvement-cron/SKILL.md`, `test-automation/SKILL.md` **and** `test-automation/references/report-template.md` (has 3 `kb()` calls at lines 90, 100, 131), `a11y/SKILL.md`. Delete `skills/kb/SKILL.md` entirely. Pattern: `kb(action="search", query="...")` → `search(query="...")`; `kb(action="store", topic="X", title="Y", content="Z", tags=[...])` → `write_file(path="knowledge/X/y-slug.md", content="---\ntitle: Y\ntopic: X\ntags: [...]\ncreated: <now>\nupdated: <now>\n---\n\n# Y\n\nZ\n")`; `kb(action="read", path="...")` → `read_file(path="knowledge/...")`. [depends: update-cli-prompts] [id: update-skills]
 
-- [ ] Update `knowledge/README.md` quick reference table in `~/.picobot/workspace/knowledge/README.md` — replace `kb(action=...)` examples with `search(query=...)` + file tool examples. [depends: update-cli-prompts] [id: update-kb-readme]
+- [x] Update `knowledge/README.md` quick reference table in `~/.picobot/workspace/knowledge/README.md` — replace `kb(action=...)` examples with `search(query=...)` + file tool examples. [depends: update-cli-prompts] [id: update-kb-readme]
 
 - [ ] Update eval task instructions in `picobot/eval/tasks/level1.yaml` (L1-kb-search), `level2.yaml` (L2-kb-crud), `level3.yaml` (L3-fetch-to-kb, L3-kb-augment) to reference `search` tool and `write_file` instead of `kb`. Keep `kb_entry_exists` grader as-is (it reads filesystem directly). [depends: create-search-tool] [id: update-eval-tasks]
 
