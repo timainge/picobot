@@ -197,7 +197,7 @@ class SubagentManager:
     # Tools that are always registered for sub-agents (core set)
     _CORE_TOOLS = {"read_file", "write_file", "edit_file", "list_dir", "exec"}
     # Optional tools that can be requested via extra_tools param
-    _OPTIONAL_TOOLS = {"web_search", "web_fetch", "kb", "tool_search", "browser", "spawn"}
+    _OPTIONAL_TOOLS = {"web_search", "web_fetch", "kb", "search", "tool_search", "browser", "spawn"}
 
     async def _run_subagent(self, task_id: str, task: str, label: str, depth: int, extra_tools: list[str] | None = None) -> None:
         """Execute the subagent task."""
