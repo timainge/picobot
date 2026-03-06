@@ -507,7 +507,7 @@ class AgentLoop:
                     for sname in self.mcp_manager._connected
                 }
                 if connected:
-                    sync_mcp_descriptors(connected, self._index.base)
+                    sync_mcp_descriptors(connected, self._index.base / "tools")
             except Exception as e:
                 logger.error(f"MCP initialization failed: {e}")
 

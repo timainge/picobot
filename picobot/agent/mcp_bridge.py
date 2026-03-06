@@ -88,7 +88,7 @@ def generate_mcp_descriptor(
 def write_mcp_descriptor(
     server_name: str,
     tool_defs: list[dict],
-    kb_base: Path,
+    tools_dir: Path,
     server_config: dict | None = None,
 ) -> Path:
     """Generate and write an MCP tool group descriptor to the KB tools/ topic.
@@ -96,7 +96,7 @@ def write_mcp_descriptor(
     Args:
         server_name: MCP server name
         tool_defs: MCP tool definitions
-        kb_base: Path to knowledge base root (e.g. ~/.picobot/workspace/knowledge)
+        tools_dir: Path to the tools directory (e.g. ~/.picobot/workspace/knowledge/tools)
         server_config: Optional server config
 
     Returns:
@@ -104,7 +104,6 @@ def write_mcp_descriptor(
     """
     content = generate_mcp_descriptor(server_name, tool_defs, server_config)
 
-    tools_dir = kb_base / "tools"
     tools_dir.mkdir(parents=True, exist_ok=True)
 
     file_path = tools_dir / f"mcp-{server_name}.md"
@@ -114,12 +113,12 @@ def write_mcp_descriptor(
     return file_path
 
 
-def remove_mcp_descriptor(server_name: str, kb_base: Path) -> bool:
+def remove_mcp_descriptor(server_name: str, tools_dir: Path) -> bool:
     """Remove an MCP server's tool group descriptor.
 
     Returns True if a file was removed, False if it didn't exist.
     """
-    file_path = kb_base / "tools" / f"mcp-{server_name}.md"
+    file_path = tools_dir / f"mcp-{server_name}.md"
     if file_path.exists():
         file_path.unlink()
         logger.info("Removed MCP descriptor for '%s'", server_name)
@@ -129,24 +128,23 @@ def remove_mcp_descriptor(server_name: str, kb_base: Path) -> bool:
 
 def sync_mcp_descriptors(
     connected_servers: dict[str, list[dict]],
-    kb_base: Path,
+    tools_dir: Path,
 ) -> dict[str, str]:
     """Sync all MCP descriptors: write for connected servers, remove stale ones.
 
     Args:
         connected_servers: {server_name: tool_defs} for each connected server
-        kb_base: Knowledge base root path
+        tools_dir: Path to the tools directory
 
     Returns:
         Dict of {server_name: "created"|"updated"|"removed"} actions taken.
     """
-    tools_dir = kb_base / "tools"
     actions: dict[str, str] = {}
 
     for server_name, tool_defs in connected_servers.items():
         file_path = tools_dir / f"mcp-{server_name}.md"
         existed = file_path.exists()
-        write_mcp_descriptor(server_name, tool_defs, kb_base)
+        write_mcp_descriptor(server_name, tool_defs, tools_dir)
         actions[server_name] = "updated" if existed else "created"
 
     if tools_dir.exists():

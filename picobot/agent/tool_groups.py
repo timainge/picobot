@@ -4,15 +4,15 @@ from __future__ import annotations
 
 from loguru import logger
 
-from picobot.agent.knowledge import KnowledgeBase
+from picobot.agent.knowledge import WorkspaceIndex
 from picobot.agent.tool_descriptors import ToolGroupDescriptor, parse_tool_group
 
 
 class ToolGroupRegistry:
     """Registry for tool group descriptors. Scans tools/ KB topic, resolves schemas."""
 
-    def __init__(self, kb: KnowledgeBase, mcp_manager: object | None = None):
-        self._kb = kb
+    def __init__(self, index: WorkspaceIndex, mcp_manager: object | None = None):
+        self._kb = index
         self._mcp_manager = mcp_manager  # MCPClientManager, typed as object to avoid circular import
         self._loaded_groups: dict[str, ToolGroupDescriptor] = {}  # path -> descriptor
         self._scanned = False

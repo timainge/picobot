@@ -210,10 +210,8 @@ def _format_tool_summary(tool_name: str, args: dict) -> str:
         if len(cmd) > 40:
             cmd = cmd[:40] + "..."
         return cmd
-    if tool_name == "kb":
-        action = args.get("action", "?")
-        topic = args.get("topic", "")
-        return f"{action} {topic}".strip()
+    if tool_name == "search":
+        return args.get("query", "")[:40]
     if tool_name in ("web_search", "search_web"):
         return args.get("query", "")[:40]
     if tool_name == "spawn":

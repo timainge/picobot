@@ -82,10 +82,10 @@ def test_generate_descriptor_empty_tools():
 
 
 def test_write_descriptor(tmp_path):
-    """Descriptor is written to kb/tools/mcp-{name}.md."""
+    """Descriptor is written to tools_dir/mcp-{name}.md."""
     result = write_mcp_descriptor("github", MOCK_TOOLS, tmp_path)
 
-    expected = tmp_path / "tools" / "mcp-github.md"
+    expected = tmp_path / "mcp-github.md"
     assert result == expected
     assert expected.exists()
     assert "source: mcp" in expected.read_text()
@@ -99,7 +99,7 @@ def test_write_descriptor_overwrites(tmp_path):
     single_tool = [MOCK_TOOLS[0]]
     write_mcp_descriptor("github", single_tool, tmp_path)
 
-    content = (tmp_path / "tools" / "mcp-github.md").read_text()
+    content = (tmp_path / "mcp-github.md").read_text()
     # Only first tool should be present
     assert "### search_repositories" in content
     assert "### create_issue" not in content
@@ -108,7 +108,7 @@ def test_write_descriptor_overwrites(tmp_path):
 def test_remove_descriptor(tmp_path):
     """remove_mcp_descriptor removes the file and returns True."""
     write_mcp_descriptor("github", MOCK_TOOLS, tmp_path)
-    file_path = tmp_path / "tools" / "mcp-github.md"
+    file_path = tmp_path / "mcp-github.md"
     assert file_path.exists()
 
     removed = remove_mcp_descriptor("github", tmp_path)
@@ -128,19 +128,19 @@ def test_sync_creates_new(tmp_path):
     actions = sync_mcp_descriptors({"github": MOCK_TOOLS}, tmp_path)
 
     assert actions["github"] == "created"
-    assert (tmp_path / "tools" / "mcp-github.md").exists()
+    assert (tmp_path / "mcp-github.md").exists()
 
 
 def test_sync_removes_stale(tmp_path):
     """sync removes descriptor for a server no longer connected."""
     # Pre-create a descriptor for a server that's now gone
     write_mcp_descriptor("old-server", MOCK_TOOLS, tmp_path)
-    assert (tmp_path / "tools" / "mcp-old-server.md").exists()
+    assert (tmp_path / "mcp-old-server.md").exists()
 
     actions = sync_mcp_descriptors({"github": MOCK_TOOLS}, tmp_path)
 
     assert actions["old-server"] == "removed"
-    assert not (tmp_path / "tools" / "mcp-old-server.md").exists()
+    assert not (tmp_path / "mcp-old-server.md").exists()
     assert actions["github"] == "created"
 
 
