@@ -626,6 +626,17 @@ class WorkspaceIndex:
         """Invalidate the FTS index so it is rebuilt on next search."""
         self._fts_db = None
 
+    def invalidate(self) -> None:
+        """Invalidate all search indexes so they are rebuilt on the next search.
+
+        Called after file write/edit operations to keep search results fresh.
+        Embeddings are intentionally preserved (expensive to rebuild); only FTS
+        and scope caches are cleared.
+        """
+        self._fts_db = None
+        self._indexes_ready = False
+        self._scope_fts_cache.clear()
+
     def _search_fts(self, query: str, topic: str | None = None) -> list[dict]:
         """Phase 2: FTS5 full-text search with BM25 ranking and Porter stemming."""
         if self._fts_db is None:

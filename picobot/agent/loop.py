@@ -599,6 +599,11 @@ class AgentLoop:
                         # Truncate oversized tool results
                         result = truncate_tool_result(result)
 
+                        # Invalidate search indexes after file modifications so
+                        # the next search() call sees up-to-date workspace content.
+                        if tool_call.name in {"write_file", "edit_file"}:
+                            self._index.invalidate()
+
                         # Append stuck hint to tool result (not as a separate
                         # system message, which would break the tool_calls contract)
                         if stuck:
