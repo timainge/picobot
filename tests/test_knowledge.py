@@ -318,7 +318,7 @@ async def test_kb_tool_store_and_read(tmp_path):
         content="The user prefers dark themes in all applications.",
         tags=["preference", "theme"],
     )
-    assert result.startswith("Stored:")
+    assert "Stored:" in result
 
     # Read back
     path = result.split("Stored: ")[1]

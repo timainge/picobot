@@ -77,32 +77,34 @@ class KBTool(Tool):
         query: str = "",
         **kwargs: Any,
     ) -> str:
+        _deprecation = "Note: the `kb` tool is deprecated. Use `search` for queries and file tools (write_file, read_file, edit_file) for read/write."
+
         if action == "read":
             if not path:
-                return "Error: path is required for read action"
+                return f"{_deprecation}\nError: path is required for read action"
             result = self._kb.read(path)
             if not result:
-                return f"(File exists but is empty: {path})"
-            return result
+                return f"{_deprecation}\n(File exists but is empty: {path})"
+            return f"{_deprecation}\n{result}"
 
         elif action == "store":
             if not topic:
-                return "Error: topic is required for store action"
+                return f"{_deprecation}\nError: topic is required for store action"
             if not title:
-                return "Error: title is required for store action"
+                return f"{_deprecation}\nError: title is required for store action"
             if not content:
-                return "Error: content is required for store action"
-            return self._kb.store(topic, title, content, tags)
+                return f"{_deprecation}\nError: content is required for store action"
+            return f"{_deprecation}\n{self._kb.store(topic, title, content, tags)}"
 
         elif action == "search":
             if not query:
-                return "Error: query is required for search action"
-            return self._kb.search(query, topic=topic or None)
+                return f"{_deprecation}\nError: query is required for search action"
+            return f"{_deprecation}\n{self._kb.search(query, topic=topic or None)}"
 
         elif action == "topics":
-            return self._kb.topics()
+            return f"{_deprecation}\n{self._kb.topics()}"
 
         elif action == "sync":
-            return self._kb.sync()
+            return f"{_deprecation}\n{self._kb.sync()}"
 
-        return f"Unknown action: {action}. Use: read, store, search, topics, sync"
+        return f"{_deprecation}\nUnknown action: {action}. Use: read, store, search, topics, sync"
