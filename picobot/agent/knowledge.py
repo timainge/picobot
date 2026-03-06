@@ -1,4 +1,4 @@
-"""Progressive knowledge base for structured agent memory."""
+"""WorkspaceIndex: search and sync infrastructure for the workspace knowledge tree."""
 
 import math
 import re
@@ -11,15 +11,20 @@ from pathlib import Path
 import yaml
 
 from picobot.agent.knowledge_embeddings import EmbeddingIndex
-from picobot.utils.helpers import ensure_dir, safe_filename
+from picobot.utils.helpers import ensure_dir
 
 
-class KnowledgeBase:
+class WorkspaceIndex:
     """
-    Structured, searchable knowledge tree.
+    Search and sync index for the workspace knowledge tree.
 
-    Uses README.md files as indexes and YAML frontmatter for metadata.
-    Two-phase search: frontmatter tags/title first, full-text fallback.
+    Indexes markdown files with YAML frontmatter using three retrievers:
+    frontmatter tags/title match, FTS5 BM25 full-text search, and embedding
+    cosine similarity. Results are fused with Reciprocal Rank Fusion (RRF).
+
+    Does NOT handle CRUD — the agent uses file tools (write_file, read_file,
+    edit_file) directly. This class is responsible for: search, git sync,
+    index rebuild, context summary injection, and directory bootstrapping.
     """
 
     DEFAULT_TOPICS = ["self", "user", "projects", "domains", "journal", "tools"]
@@ -46,81 +51,6 @@ class KnowledgeBase:
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
-
-    def read(self, path: str) -> str:
-        """Read a file from the knowledge base by relative path."""
-        target = (self.base / path).resolve()
-        if not str(target).startswith(str(self.base.resolve())):
-            return "Error: path escapes knowledge base"
-        if not target.exists():
-            return f"Error: not found: {path}"
-        return target.read_text(encoding="utf-8")
-
-    def store(self, topic: str, title: str, content: str, tags: list[str] | None = None) -> str:
-        """
-        Store a new entry in the knowledge base.
-
-        Checks for duplicates first. If found, returns them as a warning.
-        Otherwise, renders the topic template and writes the file.
-        """
-        topic_dir = self.base / topic
-        if not topic_dir.is_dir():
-            return f"Error: unknown topic '{topic}'. Use topics() to list available topics."
-
-        # Check for duplicates
-        dupes = self._find_duplicates(topic, title, content)
-        if dupes:
-            lines = ["Possible duplicates found (not stored):"]
-            for d in dupes:
-                lines.append(f"  - {d['path']}: {d['title']} (similarity: {d['score']:.0%})")
-            lines.append("To store anyway, modify the title or content to be more distinct.")
-            return "\n".join(lines)
-
-        # Build frontmatter
-        now = datetime.now().isoformat(timespec="seconds")
-        tag_list = tags or []
-        frontmatter = {
-            "title": title,
-            "topic": topic,
-            "tags": tag_list,
-            "created": now,
-            "updated": now,
-            "related": [],
-        }
-
-        # Try to render from topic README template
-        body = self._render_from_template(topic, title=title, content=content, tags=tag_list, now=now)
-        if not body:
-            # Fallback: construct manually
-            fm_str = yaml.dump(frontmatter, default_flow_style=False, sort_keys=False).strip()
-            body = f"---\n{fm_str}\n---\n\n# {title}\n\n{content}\n"
-
-        # Write file
-        filename = safe_filename(title.lower().replace(" ", "-")) + ".md"
-        file_path = topic_dir / filename
-
-        # Avoid overwriting existing files
-        if file_path.exists():
-            base_name = file_path.stem
-            counter = 2
-            while file_path.exists():
-                file_path = topic_dir / f"{base_name}-{counter}.md"
-                counter += 1
-
-        file_path.write_text(body, encoding="utf-8")
-        self._invalidate_fts()
-        self._indexes_ready = False
-        rel_path = file_path.relative_to(self.base)
-        if self._embedding_index._vectors is not None:
-            fm_parsed, body_parsed = self._parse_frontmatter(body)
-            entry = {
-                "doc_id": str(rel_path),
-                "title": fm_parsed.get("title", title),
-                "tags": fm_parsed.get("tags", tag_list),
-                "body": body_parsed,
-            }
-            self._embedding_index.update([entry])
-        return f"Stored: {rel_path}"
 
     def search(self, query: str, topic: str | None = None) -> str:
         """
@@ -152,18 +82,6 @@ class KnowledgeBase:
         )
 
         return self._format_results(fused[:10])
-
-    def topics(self) -> str:
-        """List all topics in the knowledge base."""
-        if not self.base.exists():
-            return "Knowledge base not initialized. Run `picobot onboard` first."
-
-        lines = ["Topics:\n"]
-        for item in sorted(self.base.iterdir()):
-            if item.is_dir() and not item.name.startswith("."):
-                entry_count = len(self._list_entries(item.name))
-                lines.append(f"- {item.name}/ ({entry_count} entries)")
-        return "\n".join(lines)
 
     def get_context_summary(self) -> str:
         """Return root README.md content for inclusion in system prompt."""
@@ -719,41 +637,6 @@ class KnowledgeBase:
         except sqlite3.OperationalError:
             return []
 
-    def _find_duplicates(self, topic: str, title: str, content: str) -> list[dict]:
-        """Check for duplicate entries by title and content similarity."""
-        title_words = set(title.lower().split())
-        content_words = set(content.lower().split())
-        dupes = []
-
-        for entry_path in self._list_entries(topic):
-            entry_content = entry_path.read_text(encoding="utf-8")
-            fm, body = self._parse_frontmatter(entry_content)
-
-            # Title similarity: >60% word overlap
-            existing_title_words = set(fm.get("title", "").lower().split())
-            if existing_title_words and title_words:
-                title_overlap = len(title_words & existing_title_words) / max(len(title_words), len(existing_title_words))
-            else:
-                title_overlap = 0.0
-
-            # Content similarity: >70% shared words
-            existing_content_words = set(body.lower().split())
-            if existing_content_words and content_words:
-                content_overlap = len(content_words & existing_content_words) / max(len(content_words), len(existing_content_words))
-            else:
-                content_overlap = 0.0
-
-            if title_overlap > 0.6 or content_overlap > 0.7:
-                score = max(title_overlap, content_overlap)
-                rel_path = str(entry_path.relative_to(self.base))
-                dupes.append({
-                    "path": rel_path,
-                    "title": fm.get("title", entry_path.stem),
-                    "score": score,
-                })
-
-        return dupes
-
     def _list_entries(self, topic: str) -> list[Path]:
         """List all .md files in a topic, excluding README.md."""
         topic_dir = self.base / topic
@@ -843,3 +726,7 @@ def _recency_weight(updated_timestamp: float, half_life_days: int = 30) -> float
     """Exponential recency decay. 30-day half-life by default."""
     age_days = (time.time() - updated_timestamp) / 86400
     return math.exp(-0.693 * age_days / half_life_days)
+
+
+# Backward-compat alias — remove once all imports are updated (task: update-imports)
+KnowledgeBase = WorkspaceIndex
