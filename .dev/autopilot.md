@@ -31,7 +31,7 @@ status: active
 
 ### Phase 3: Remove kb tool and rename class
 
-- [ ] Rename `KnowledgeBase` to `WorkspaceIndex` in `picobot/agent/knowledge.py`. Remove the `store()`, `read()`, and `topics()` methods. Keep: `search()`, `sync()`, `reindex()`, `get_context_summary()`, `ensure_structure()`, all indexing infrastructure. Update the class docstring. [depends: deprecate-kb-tool, update-skills, update-eval-tasks] [id: rename-knowledge-class]
+- [x] Rename `KnowledgeBase` to `WorkspaceIndex` in `picobot/agent/knowledge.py`. Remove the `store()`, `read()`, and `topics()` methods. Keep: `search()`, `sync()`, `reindex()`, `get_context_summary()`, `ensure_structure()`, all indexing infrastructure. Update the class docstring. [depends: deprecate-kb-tool, update-skills, update-eval-tasks] [id: rename-knowledge-class]
 
 - [ ] Delete `picobot/agent/tools/knowledge.py` (KBTool). Remove the `kb` import and registration from `picobot/agent/loop.py`. Remove `"kb"` from `_OPTIONAL_TOOLS` in `picobot/agent/subagent.py`. [depends: rename-knowledge-class] [id: delete-kb-tool]
 
