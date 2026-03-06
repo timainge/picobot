@@ -34,11 +34,14 @@ class WorkspaceIndex:
                  hype_enabled: bool = False, hype_model: str | None = None):
         if base_path:
             self.base = Path(base_path)
+            self._workspace_root = self.base.parent
         elif workspace:
             self.base = Path(workspace) / "knowledge"
+            self._workspace_root = Path(workspace)
         else:
             raise ValueError("Either base_path or workspace must be provided")
         self._fts_db = None
+        self._scope_fts_cache: dict[str, sqlite3.Connection] = {}
         cache_dir = data_dir or Path("~/.picobot/data").expanduser()
         self._embedding_index = EmbeddingIndex(
             cache_path=cache_dir / "embeddings.npz",
@@ -52,15 +55,32 @@ class WorkspaceIndex:
     # Public API
     # ------------------------------------------------------------------
 
-    def search(self, query: str, topic: str | None = None) -> str:
+    def search(self, query: str, topic: str | None = None, scope: str = "knowledge") -> str:
         """
         Search the knowledge base using three-retriever hybrid search with RRF fusion.
 
         Retrievers: frontmatter tags/title, FTS5 BM25, and embedding cosine similarity.
         Results fused with Reciprocal Rank Fusion, with type boosts and recency decay.
-        """
-        self._ensure_indexes()
 
+        Args:
+            query: Plain text search query.
+            topic: Optional topic filter (knowledge scope only).
+            scope: Search scope — ``"knowledge"`` (default) searches only the
+                ``knowledge/`` subtree with full hybrid search; ``"workspace"``
+                searches the entire workspace root; any other value is treated as
+                a relative directory path under the workspace root.
+        """
+        self._ensure_indexes(scope=scope)
+
+        if scope != "knowledge":
+            # Broader scope: FTS-only search over the resolved directory
+            search_root = self._resolve_scope(scope)
+            fts_conn = self._scope_fts_cache.get(scope)
+            fts_results = self._search_fts_conn(query, fts_conn) if fts_conn else []
+            doc_ids = [r["path"] for r in fts_results]
+            return self._format_results_from_root(doc_ids[:10], search_root)
+
+        # Knowledge scope: full hybrid search (frontmatter + FTS5 + embeddings)
         fm_results = self._search_frontmatter(query, topic)
         fts_results = self._search_fts(query, topic)
         vec_results = self._embedding_index.search(query, top_k=20)
@@ -441,18 +461,31 @@ class WorkspaceIndex:
     # Internal: search
     # ------------------------------------------------------------------
 
-    def _ensure_indexes(self) -> None:
-        """Lazily build FTS and embedding indexes if needed."""
-        if self._indexes_ready:
-            return
-        if self._fts_db is None:
-            self._build_fts_index()
-        if self._embedding_index._vectors is None:
-            if not self._embedding_index.load():
-                entries = self._collect_entries_for_embedding()
-                if entries:
-                    self._embedding_index.build(entries)
-        self._indexes_ready = True
+    def _ensure_indexes(self, scope: str = "knowledge") -> None:
+        """Lazily build FTS and embedding indexes for the given scope.
+
+        For ``"knowledge"`` scope: builds both FTS5 and embedding indexes over
+        the ``knowledge/`` directory tree (existing behaviour).
+
+        For any other scope: builds an FTS-only in-memory index over the
+        resolved directory, cached by scope string so subsequent calls are free.
+        Embeddings are skipped for non-knowledge scopes (too expensive on-the-fly).
+        """
+        if scope == "knowledge":
+            if self._indexes_ready:
+                return
+            if self._fts_db is None:
+                self._build_fts_index()
+            if self._embedding_index._vectors is None:
+                if not self._embedding_index.load():
+                    entries = self._collect_entries_for_embedding()
+                    if entries:
+                        self._embedding_index.build(entries)
+            self._indexes_ready = True
+        else:
+            if scope not in self._scope_fts_cache:
+                search_root = self._resolve_scope(scope)
+                self._scope_fts_cache[scope] = self._build_fts_for_root(search_root)
 
     def _collect_entries_for_embedding(self) -> list[dict]:
         """Collect all KB entries as dicts suitable for EmbeddingIndex."""
@@ -636,6 +669,110 @@ class WorkspaceIndex:
             return results
         except sqlite3.OperationalError:
             return []
+
+    def _resolve_scope(self, scope: str) -> Path:
+        """Resolve a scope string to an absolute directory Path.
+
+        ``"knowledge"`` → ``self.base``
+        ``"workspace"`` → workspace root (``self.base.parent``)
+        any other string → treated as a relative path under the workspace root;
+        falls back to ``self.base`` if the resolved directory doesn't exist.
+        """
+        if scope == "knowledge":
+            return self.base
+        if scope == "workspace":
+            return self._workspace_root
+        candidate = self._workspace_root / scope
+        return candidate if candidate.is_dir() else self.base
+
+    def _iter_files_from(self, root: Path) -> list[Path]:
+        """Recursively yield all .md files under *root*, skipping hidden dirs."""
+        if not root.is_dir():
+            return []
+        results = []
+        for p in sorted(root.rglob("*.md")):
+            # Skip files inside hidden directories (e.g. .git)
+            rel_parts = p.parts[len(root.parts):]
+            if any(part.startswith(".") for part in rel_parts):
+                continue
+            results.append(p)
+        return results
+
+    def _build_fts_for_root(self, root: Path) -> sqlite3.Connection:
+        """Build an in-memory FTS5 index for all .md files under *root*."""
+        conn = sqlite3.connect(":memory:")
+        conn.execute(
+            "CREATE VIRTUAL TABLE kb_fts USING fts5(doc_id UNINDEXED, title, tags, body, tokenize='porter')"
+        )
+        for file_path in self._iter_files_from(root):
+            try:
+                content = file_path.read_text(encoding="utf-8")
+            except OSError:
+                continue
+            fm, body = self._parse_frontmatter(content)
+            doc_id = str(file_path.relative_to(root))
+            title = fm.get("title", file_path.stem)
+            tags = ",".join(fm.get("tags", []))
+            conn.execute(
+                "INSERT INTO kb_fts(doc_id, title, tags, body) VALUES (?, ?, ?, ?)",
+                (doc_id, title, tags, body),
+            )
+        conn.commit()
+        return conn
+
+    def _search_fts_conn(self, query: str, conn: sqlite3.Connection) -> list[dict]:
+        """Run an FTS5 query against an arbitrary *conn*, returning ranked rows."""
+        safe_query = re.sub(r"[^\w\s]", " ", query).strip()
+        terms = safe_query.split()
+        if not terms:
+            return []
+        fts_query = " ".join(terms)
+        try:
+            cursor = conn.execute(
+                "SELECT doc_id, title, tags, snippet(kb_fts, 3, '', '', '...', 20), rank "
+                "FROM kb_fts WHERE kb_fts MATCH ? ORDER BY rank",
+                (fts_query,),
+            )
+            results = []
+            for row in cursor:
+                doc_id, title, tags_str, snippet, rank = row
+                tags = [t for t in tags_str.split(",") if t] if tags_str else []
+                results.append({
+                    "path": doc_id,
+                    "title": title,
+                    "tags": tags,
+                    "score": -rank,
+                    "snippet": snippet or "",
+                })
+            return results
+        except sqlite3.OperationalError:
+            return []
+
+    def _format_results_from_root(self, doc_ids: list[str], root: Path) -> str:
+        """Format search results where paths are relative to *root* (not self.base)."""
+        if not doc_ids:
+            return "No results found."
+        found = []
+        for doc_id in doc_ids:
+            file_path = root / doc_id
+            if not file_path.exists():
+                continue
+            try:
+                content = file_path.read_text(encoding="utf-8")
+            except OSError:
+                continue
+            fm, _ = self._parse_frontmatter(content)
+            title = fm.get("title", file_path.stem)
+            tags_str = ", ".join(fm.get("tags", []))
+            entry_line = f"- **{title}** ({doc_id})"
+            if tags_str:
+                entry_line += f"\n  Tags: {tags_str}"
+            found.append(entry_line)
+        if not found:
+            return "No results found."
+        lines = [f"Found {len(found)} result(s):\n"]
+        lines.extend(found)
+        return "\n".join(lines)
 
     def _list_entries(self, topic: str) -> list[Path]:
         """List all .md files in a topic, excluding README.md."""

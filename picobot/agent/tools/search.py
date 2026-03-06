@@ -36,7 +36,12 @@ class SearchTool(Tool):
                 },
                 "scope": {
                     "type": "string",
-                    "description": "Search scope: 'knowledge' (default) or a relative directory path",
+                    "description": (
+                        "Search scope: 'knowledge' (default) searches only the knowledge/ "
+                        "directory with full hybrid search; 'workspace' searches the entire "
+                        "workspace; any other value is treated as a relative directory path "
+                        "under the workspace root."
+                    ),
                 },
             },
             "required": ["query"],
@@ -45,4 +50,4 @@ class SearchTool(Tool):
     async def execute(self, query: str, scope: str = "knowledge", **kwargs: Any) -> str:
         if not query:
             return "Please provide a search query to find relevant knowledge entries."
-        return self._kb.search(query, topic=None)
+        return self._kb.search(query, topic=None, scope=scope)

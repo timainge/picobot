@@ -137,7 +137,7 @@ async def test_basic_query_calls_kb_search(tmp_path):
     tool = _make_tool(tmp_path)
     with patch.object(tool._kb, "search", return_value="mock result") as mock_search:
         result = await tool.execute(query="dark mode")
-    mock_search.assert_called_once_with("dark mode", topic=None)
+    mock_search.assert_called_once_with("dark mode", topic=None, scope="knowledge")
     assert result == "mock result"
 
 
@@ -167,8 +167,7 @@ async def test_scope_defaults_to_knowledge(tmp_path):
     tool = _make_tool(tmp_path)
     with patch.object(tool._kb, "search", return_value="results") as mock_search:
         await tool.execute(query="test")
-    # Either way, kb.search is called with topic=None (scope filtering in phase 4)
-    mock_search.assert_called_once_with("test", topic=None)
+    mock_search.assert_called_once_with("test", topic=None, scope="knowledge")
 
 
 @pytest.mark.asyncio
