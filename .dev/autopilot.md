@@ -27,7 +27,7 @@ status: active
 
 - [x] Update `knowledge/README.md` quick reference table in `~/.picobot/workspace/knowledge/README.md` — replace `kb(action=...)` examples with `search(query=...)` + file tool examples. [depends: update-cli-prompts] [id: update-kb-readme]
 
-- [ ] Update eval task instructions in `picobot/eval/tasks/level1.yaml` (L1-kb-search), `level2.yaml` (L2-kb-crud), `level3.yaml` (L3-fetch-to-kb, L3-kb-augment) to reference `search` tool and `write_file` instead of `kb`. Keep `kb_entry_exists` grader as-is (it reads filesystem directly). [depends: create-search-tool] [id: update-eval-tasks]
+- [x] Update eval task instructions in `picobot/eval/tasks/level1.yaml` (L1-kb-search), `level2.yaml` (L2-kb-crud), `level3.yaml` (L3-fetch-to-kb, L3-kb-augment) to reference `search` tool and `write_file` instead of `kb`. Keep `kb_entry_exists` grader as-is (it reads filesystem directly). [depends: create-search-tool] [id: update-eval-tasks]
 
 ### Phase 3: Remove kb tool and rename class
 
