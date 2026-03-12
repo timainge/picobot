@@ -398,19 +398,20 @@ def test_search_merges_doc_and_hype_scores(tmp_path, mock_nomic, sample_entries)
 
 
 # ---------------------------------------------------------------------------
-# Reindex tests (KnowledgeBase level)
+# Reindex tests (WorkspaceIndex level)
 # ---------------------------------------------------------------------------
 
 
 def test_kb_reindex(tmp_path):
-    """KnowledgeBase.reindex() rebuilds all indexes."""
-    from picobot.agent.knowledge import KnowledgeBase
+    """WorkspaceIndex.reindex() rebuilds all indexes."""
+    from picobot.agent.knowledge import WorkspaceIndex
+    from tests.kb_helpers import write_kb_entry
 
-    kb = KnowledgeBase(workspace=tmp_path, data_dir=tmp_path)
+    kb = WorkspaceIndex(workspace=tmp_path, data_dir=tmp_path)
     kb.ensure_structure()
 
-    kb.store("user", "Prefers dark mode", "User always uses dark mode in editors.", tags=["preference"])
-    kb.store("domains", "Python guide", "Python is a programming language.", tags=["python"])
+    write_kb_entry(kb.base, "user", "Prefers dark mode", "User always uses dark mode in editors.", tags=["preference"])
+    write_kb_entry(kb.base, "domains", "Python guide", "Python is a programming language.", tags=["python"])
 
     result = kb.reindex()
     assert "FTS5 index rebuilt" in result
@@ -420,12 +421,13 @@ def test_kb_reindex(tmp_path):
 
 def test_kb_reindex_force(tmp_path):
     """reindex(force=True) clears cache and regenerates HyPE."""
-    from picobot.agent.knowledge import KnowledgeBase
+    from picobot.agent.knowledge import WorkspaceIndex
+    from tests.kb_helpers import write_kb_entry
 
-    kb = KnowledgeBase(workspace=tmp_path, data_dir=tmp_path, hype_enabled=True)
+    kb = WorkspaceIndex(workspace=tmp_path, data_dir=tmp_path, hype_enabled=True)
     kb.ensure_structure()
 
-    kb.store("user", "Dark mode pref", "User likes dark mode.", tags=["preference"])
+    write_kb_entry(kb.base, "user", "Dark mode pref", "User likes dark mode.", tags=["preference"])
 
     with patch("picobot.agent.knowledge_embeddings.generate_hype_questions", return_value=["Q1?"]):
         result = kb.reindex(force=True)
@@ -437,9 +439,9 @@ def test_kb_reindex_force(tmp_path):
 
 def test_kb_reindex_empty(tmp_path):
     """reindex() on empty KB reports no entries."""
-    from picobot.agent.knowledge import KnowledgeBase
+    from picobot.agent.knowledge import WorkspaceIndex
 
-    kb = KnowledgeBase(workspace=tmp_path, data_dir=tmp_path)
+    kb = WorkspaceIndex(workspace=tmp_path, data_dir=tmp_path)
     kb.ensure_structure()
 
     result = kb.reindex()
@@ -449,8 +451,8 @@ def test_kb_reindex_empty(tmp_path):
 
 def test_kb_reindex_not_initialized(tmp_path):
     """reindex() returns error if KB not initialized."""
-    from picobot.agent.knowledge import KnowledgeBase
+    from picobot.agent.knowledge import WorkspaceIndex
 
-    kb = KnowledgeBase(workspace=tmp_path, data_dir=tmp_path)
+    kb = WorkspaceIndex(workspace=tmp_path, data_dir=tmp_path)
     result = kb.reindex()
     assert "Error" in result

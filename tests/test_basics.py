@@ -125,17 +125,18 @@ def test_tool_registry():
 # ---------------------------------------------------------------------------
 
 
-def test_knowledge_base_store_read(tmp_path):
-    from picobot.agent.knowledge import KnowledgeBase
+def test_knowledge_base_write_read(tmp_path):
+    from picobot.agent.knowledge import WorkspaceIndex
+    from tests.kb_helpers import read_kb_entry, write_kb_entry
 
-    kb = KnowledgeBase(workspace=tmp_path)
+    kb = WorkspaceIndex(workspace=tmp_path)
     kb.ensure_structure()
 
-    result = kb.store("user", "Test note", "Some content.", tags=["test"])
+    result = write_kb_entry(kb.base, "user", "Test note", "Some content.", tags=["test"])
     assert result.startswith("Stored:")
 
     path = result.split("Stored: ")[1]
-    content = kb.read(path)
+    content = read_kb_entry(kb.base, path)
     assert "Some content" in content
 
 

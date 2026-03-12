@@ -1,10 +1,11 @@
-"""Tests for the progressive knowledge base."""
+"""Tests for the workspace index (knowledge base)."""
 
 import shutil
 
 import pytest
 
 from picobot.agent.skills import BUILTIN_SKILLS_DIR
+from tests.kb_helpers import list_kb_topics, read_kb_entry, write_kb_entry
 
 
 def _seed_skills(workspace):
@@ -17,18 +18,18 @@ def _seed_skills(workspace):
                 shutil.copytree(src, skills_dir / src.name)
 
 # ---------------------------------------------------------------------------
-# KnowledgeBase core tests
+# WorkspaceIndex core tests
 # ---------------------------------------------------------------------------
 
 
 def test_ensure_structure(tmp_path):
-    from picobot.agent.knowledge import KnowledgeBase
+    from picobot.agent.knowledge import WorkspaceIndex
 
-    kb = KnowledgeBase(workspace=tmp_path)
+    kb = WorkspaceIndex(workspace=tmp_path)
     kb.ensure_structure()
 
     assert (tmp_path / "knowledge" / "README.md").exists()
-    for topic in KnowledgeBase.DEFAULT_TOPICS:
+    for topic in WorkspaceIndex.DEFAULT_TOPICS:
         assert (tmp_path / "knowledge" / topic).is_dir()
         assert (tmp_path / "knowledge" / topic / "README.md").exists()
 
@@ -37,9 +38,9 @@ def test_ensure_structure(tmp_path):
 
 
 def test_ensure_structure_idempotent(tmp_path):
-    from picobot.agent.knowledge import KnowledgeBase
+    from picobot.agent.knowledge import WorkspaceIndex
 
-    kb = KnowledgeBase(workspace=tmp_path)
+    kb = WorkspaceIndex(workspace=tmp_path)
     kb.ensure_structure()
     # Modify root README
     root = tmp_path / "knowledge" / "README.md"
@@ -49,94 +50,69 @@ def test_ensure_structure_idempotent(tmp_path):
     assert root.read_text() == "custom content"
 
 
-def test_store_and_read_roundtrip(tmp_path):
-    from picobot.agent.knowledge import KnowledgeBase
+def test_write_and_read_roundtrip(tmp_path):
+    from picobot.agent.knowledge import WorkspaceIndex
 
-    kb = KnowledgeBase(workspace=tmp_path)
+    kb = WorkspaceIndex(workspace=tmp_path)
     kb.ensure_structure()
 
-    result = kb.store("user", "Prefers dark mode", "User always uses dark mode in editors.", tags=["preference", "ui"])
+    result = write_kb_entry(kb.base, "user", "Prefers dark mode", "User always uses dark mode in editors.", tags=["preference", "ui"])
     assert result.startswith("Stored: user/")
 
-    # Extract path from result
+    # Extract path from result and read back
     path = result.split("Stored: ")[1]
-    content = kb.read(path)
+    content = read_kb_entry(kb.base, path)
     assert "dark mode" in content
     assert "title: " in content or "title:" in content
 
 
-def test_store_duplicate_prevention(tmp_path):
-    from picobot.agent.knowledge import KnowledgeBase
-
-    kb = KnowledgeBase(workspace=tmp_path)
-    kb.ensure_structure()
-
-    # Store first entry
-    result1 = kb.store("user", "Prefers dark mode", "User always uses dark mode.", tags=["preference"])
-    assert result1.startswith("Stored:")
-
-    # Attempt to store a similar entry
-    result2 = kb.store("user", "Prefers dark mode setting", "User always uses dark mode in editors.", tags=["preference"])
-    assert "duplicate" in result2.lower()
-
-
-def test_store_unknown_topic(tmp_path):
-    from picobot.agent.knowledge import KnowledgeBase
-
-    kb = KnowledgeBase(workspace=tmp_path)
-    kb.ensure_structure()
-
-    result = kb.store("nonexistent", "Test", "Content")
-    assert "Error" in result
-
-
-def test_store_avoids_overwrite(tmp_path):
+def test_write_avoids_overwrite(tmp_path):
     """If a file with the same name exists, a suffix is added."""
-    from picobot.agent.knowledge import KnowledgeBase
+    from picobot.agent.knowledge import WorkspaceIndex
 
-    kb = KnowledgeBase(workspace=tmp_path)
+    kb = WorkspaceIndex(workspace=tmp_path)
     kb.ensure_structure()
 
     # Manually create a file that would collide
     (tmp_path / "knowledge" / "user" / "test-entry.md").write_text("existing")
 
-    result = kb.store("user", "Test Entry", "New content that is very different from existing content in every way possible.")
+    result = write_kb_entry(kb.base, "user", "Test Entry", "New content that is very different from existing content in every way possible.")
     assert result.startswith("Stored:")
     assert "-2" in result  # should have suffix
 
 
 def test_search_by_title(tmp_path):
-    from picobot.agent.knowledge import KnowledgeBase
+    from picobot.agent.knowledge import WorkspaceIndex
 
-    kb = KnowledgeBase(workspace=tmp_path)
+    kb = WorkspaceIndex(workspace=tmp_path)
     kb.ensure_structure()
 
-    kb.store("user", "Favorite color is blue", "The user's favorite color is blue.", tags=["preference", "color"])
-    kb.store("projects", "Picobot architecture", "Picobot uses a ReAct loop.", tags=["picobot", "architecture"])
+    write_kb_entry(kb.base, "user", "Favorite color is blue", "The user's favorite color is blue.", tags=["preference", "color"])
+    write_kb_entry(kb.base, "projects", "Picobot architecture", "Picobot uses a ReAct loop.", tags=["picobot", "architecture"])
 
     result = kb.search("favorite color")
     assert "blue" in result.lower()
 
 
 def test_search_by_tag(tmp_path):
-    from picobot.agent.knowledge import KnowledgeBase
+    from picobot.agent.knowledge import WorkspaceIndex
 
-    kb = KnowledgeBase(workspace=tmp_path)
+    kb = WorkspaceIndex(workspace=tmp_path)
     kb.ensure_structure()
 
-    kb.store("user", "Timezone is PST", "User is in Pacific Standard Time.", tags=["timezone", "preference"])
+    write_kb_entry(kb.base, "user", "Timezone is PST", "User is in Pacific Standard Time.", tags=["timezone", "preference"])
 
     result = kb.search("timezone")
     assert "PST" in result or "Timezone" in result
 
 
 def test_search_fulltext_fallback(tmp_path):
-    from picobot.agent.knowledge import KnowledgeBase
+    from picobot.agent.knowledge import WorkspaceIndex
 
-    kb = KnowledgeBase(workspace=tmp_path)
+    kb = WorkspaceIndex(workspace=tmp_path)
     kb.ensure_structure()
 
-    kb.store("domains", "Python typing guide", "Always use Optional instead of None union for Python 3.9 compat.", tags=["python"])
+    write_kb_entry(kb.base, "domains", "Python typing guide", "Always use Optional instead of None union for Python 3.9 compat.", tags=["python"])
 
     # Search for a term only in the body
     result = kb.search("Optional")
@@ -144,13 +120,13 @@ def test_search_fulltext_fallback(tmp_path):
 
 
 def test_search_scoped_to_topic(tmp_path):
-    from picobot.agent.knowledge import KnowledgeBase
+    from picobot.agent.knowledge import WorkspaceIndex
 
-    kb = KnowledgeBase(workspace=tmp_path)
+    kb = WorkspaceIndex(workspace=tmp_path)
     kb.ensure_structure()
 
-    kb.store("user", "Likes coffee", "User drinks coffee every morning.", tags=["preference"])
-    kb.store("domains", "Coffee brewing guide", "Pour over is the best method.", tags=["coffee"])
+    write_kb_entry(kb.base, "user", "Likes coffee", "User drinks coffee every morning.", tags=["preference"])
+    write_kb_entry(kb.base, "domains", "Coffee brewing guide", "Pour over is the best method.", tags=["coffee"])
 
     # Scoped search should only find entries in the topic
     result = kb.search("coffee", topic="user")
@@ -159,9 +135,9 @@ def test_search_scoped_to_topic(tmp_path):
 
 
 def test_search_no_results(tmp_path):
-    from picobot.agent.knowledge import KnowledgeBase
+    from picobot.agent.knowledge import WorkspaceIndex
 
-    kb = KnowledgeBase(workspace=tmp_path)
+    kb = WorkspaceIndex(workspace=tmp_path)
     kb.ensure_structure()
 
     result = kb.search("xyznonexistent")
@@ -169,12 +145,13 @@ def test_search_no_results(tmp_path):
 
 
 def test_topics_listing(tmp_path):
-    from picobot.agent.knowledge import KnowledgeBase
+    """WorkspaceIndex.ensure_structure() creates the expected topic directories."""
+    from picobot.agent.knowledge import WorkspaceIndex
 
-    kb = KnowledgeBase(workspace=tmp_path)
+    kb = WorkspaceIndex(workspace=tmp_path)
     kb.ensure_structure()
 
-    result = kb.topics()
+    result = list_kb_topics(kb.base)
     assert "self/" in result
     assert "user/" in result
     assert "projects/" in result
@@ -184,29 +161,28 @@ def test_topics_listing(tmp_path):
 
 
 def test_context_summary(tmp_path):
-    from picobot.agent.knowledge import KnowledgeBase
+    from picobot.agent.knowledge import WorkspaceIndex
 
-    kb = KnowledgeBase(workspace=tmp_path)
+    kb = WorkspaceIndex(workspace=tmp_path)
     kb.ensure_structure()
 
     summary = kb.get_context_summary()
     assert "Knowledge Base" in summary
-    assert "kb" in summary
 
 
 def test_context_summary_empty(tmp_path):
-    from picobot.agent.knowledge import KnowledgeBase
+    from picobot.agent.knowledge import WorkspaceIndex
 
-    kb = KnowledgeBase(workspace=tmp_path)
+    kb = WorkspaceIndex(workspace=tmp_path)
     # No ensure_structure — KB doesn't exist
     summary = kb.get_context_summary()
     assert summary == ""
 
 
 def test_frontmatter_parsing(tmp_path):
-    from picobot.agent.knowledge import KnowledgeBase
+    from picobot.agent.knowledge import WorkspaceIndex
 
-    kb = KnowledgeBase(workspace=tmp_path)
+    kb = WorkspaceIndex(workspace=tmp_path)
 
     content = """---
 title: Test Entry
@@ -225,21 +201,22 @@ Body content here.
 
 
 def test_frontmatter_parsing_invalid(tmp_path):
-    from picobot.agent.knowledge import KnowledgeBase
+    from picobot.agent.knowledge import WorkspaceIndex
 
-    kb = KnowledgeBase(workspace=tmp_path)
+    kb = WorkspaceIndex(workspace=tmp_path)
     fm, body = kb._parse_frontmatter("No frontmatter here.")
     assert fm == {}
     assert "No frontmatter" in body
 
 
 def test_safe_filenames(tmp_path):
-    from picobot.agent.knowledge import KnowledgeBase
+    """write_kb_entry() slugifies titles to safe filenames."""
+    from picobot.agent.knowledge import WorkspaceIndex
 
-    kb = KnowledgeBase(workspace=tmp_path)
+    kb = WorkspaceIndex(workspace=tmp_path)
     kb.ensure_structure()
 
-    result = kb.store("user", 'Test: "special" chars?', "Content about special characters.", tags=["test"])
+    result = write_kb_entry(kb.base, "user", 'Test: "special" chars?', "Content about special characters.", tags=["test"])
     assert result.startswith("Stored:")
     # Filename should not contain unsafe chars
     path = result.split("Stored: ")[1]
@@ -248,22 +225,22 @@ def test_safe_filenames(tmp_path):
 
 
 def test_read_nonexistent(tmp_path):
-    from picobot.agent.knowledge import KnowledgeBase
+    from picobot.agent.knowledge import WorkspaceIndex
 
-    kb = KnowledgeBase(workspace=tmp_path)
+    kb = WorkspaceIndex(workspace=tmp_path)
     kb.ensure_structure()
 
-    result = kb.read("user/nope.md")
+    result = read_kb_entry(kb.base, "user/nope.md")
     assert "Error" in result
 
 
 def test_read_path_traversal(tmp_path):
-    from picobot.agent.knowledge import KnowledgeBase
+    from picobot.agent.knowledge import WorkspaceIndex
 
-    kb = KnowledgeBase(workspace=tmp_path)
+    kb = WorkspaceIndex(workspace=tmp_path)
     kb.ensure_structure()
 
-    result = kb.read("../../etc/passwd")
+    result = read_kb_entry(kb.base, "../../etc/passwd")
     assert "Error" in result
 
 
@@ -271,94 +248,17 @@ def test_base_path_constructor():
     """Test that base_path takes precedence over workspace."""
     from pathlib import Path
 
-    from picobot.agent.knowledge import KnowledgeBase
+    from picobot.agent.knowledge import WorkspaceIndex
 
-    kb = KnowledgeBase(base_path=Path("/tmp/custom-kb"))
+    kb = WorkspaceIndex(base_path=Path("/tmp/custom-kb"))
     assert kb.base == Path("/tmp/custom-kb")
 
 
 def test_constructor_requires_path():
-    from picobot.agent.knowledge import KnowledgeBase
+    from picobot.agent.knowledge import WorkspaceIndex
 
     with pytest.raises(ValueError):
-        KnowledgeBase()
-
-
-# ---------------------------------------------------------------------------
-# KBTool tests
-# ---------------------------------------------------------------------------
-
-
-async def test_kb_tool_search(tmp_path):
-    from picobot.agent.knowledge import KnowledgeBase
-    from picobot.agent.tools.knowledge import KBTool
-
-    # Set up KB
-    kb = KnowledgeBase(workspace=tmp_path)
-    kb.ensure_structure()
-    kb.store("user", "Prefers vim keybindings", "User uses vim keybindings everywhere.", tags=["preference", "editor"])
-
-    tool = KBTool(workspace=tmp_path)
-    result = await tool.execute(action="search", query="vim keybindings")
-    assert "vim" in result.lower()
-
-
-async def test_kb_tool_store_and_read(tmp_path):
-    from picobot.agent.knowledge import KnowledgeBase
-    from picobot.agent.tools.knowledge import KBTool
-    KnowledgeBase(workspace=tmp_path).ensure_structure()
-
-    tool = KBTool(workspace=tmp_path)
-
-    # Store
-    result = await tool.execute(
-        action="store",
-        topic="user",
-        title="Uses dark theme",
-        content="The user prefers dark themes in all applications.",
-        tags=["preference", "theme"],
-    )
-    assert "Stored:" in result
-
-    # Read back
-    path = result.split("Stored: ")[1]
-    content = await tool.execute(action="read", path=path)
-    assert "dark theme" in content.lower()
-
-
-async def test_kb_tool_topics(tmp_path):
-    from picobot.agent.knowledge import KnowledgeBase
-    from picobot.agent.tools.knowledge import KBTool
-
-    KnowledgeBase(workspace=tmp_path).ensure_structure()
-
-    tool = KBTool(workspace=tmp_path)
-    result = await tool.execute(action="topics")
-    assert "user/" in result
-
-
-async def test_kb_tool_validation(tmp_path):
-    from picobot.agent.knowledge import KnowledgeBase
-    from picobot.agent.tools.knowledge import KBTool
-
-    KnowledgeBase(workspace=tmp_path).ensure_structure()
-    tool = KBTool(workspace=tmp_path)
-
-    # Missing required fields
-    assert "Error" in await tool.execute(action="read")
-    assert "Error" in await tool.execute(action="store", topic="user")
-    assert "Error" in await tool.execute(action="store", topic="user", title="X")
-    assert "Error" in await tool.execute(action="search")
-    assert "Unknown" in await tool.execute(action="bogus")
-
-
-async def test_kb_tool_schema():
-    from picobot.agent.tools.knowledge import KBTool
-
-    tool = KBTool(workspace="/tmp")
-    schema = tool.to_schema()
-    assert schema["function"]["name"] == "kb"
-    assert "action" in schema["function"]["parameters"]["properties"]
+        WorkspaceIndex()
 
 
 # ---------------------------------------------------------------------------
@@ -369,12 +269,12 @@ async def test_kb_tool_schema():
 def test_context_builder_with_kb(tmp_path):
     """Context builder should include KB summary when knowledge/ exists."""
     from picobot.agent.context import ContextBuilder
-    from picobot.agent.knowledge import KnowledgeBase
+    from picobot.agent.knowledge import WorkspaceIndex
 
     # Set up workspace
     (tmp_path / "memory").mkdir()
     (tmp_path / "skills").mkdir()
-    KnowledgeBase(workspace=tmp_path).ensure_structure()
+    WorkspaceIndex(workspace=tmp_path).ensure_structure()
 
     builder = ContextBuilder(tmp_path)
     prompt = builder.build_system_prompt()
@@ -398,13 +298,14 @@ def test_context_builder_no_kb(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def test_journal_topic_store_and_search(tmp_path):
-    from picobot.agent.knowledge import KnowledgeBase
+def test_journal_topic_write_and_search(tmp_path):
+    from picobot.agent.knowledge import WorkspaceIndex
 
-    kb = KnowledgeBase(workspace=tmp_path)
+    kb = WorkspaceIndex(workspace=tmp_path)
     kb.ensure_structure()
 
-    result = kb.store(
+    result = write_kb_entry(
+        kb.base,
         "journal",
         "Reflection: Misread config format",
         "## What happened\nAssumed YAML but it was JSON.\n\n## Lesson\nAlways check file extension first.",
@@ -467,56 +368,58 @@ def test_self_improve_skill_content(tmp_path):
 
 
 def test_fts_stemming(tmp_path):
-    from picobot.agent.knowledge import KnowledgeBase
+    from picobot.agent.knowledge import WorkspaceIndex
 
-    kb = KnowledgeBase(workspace=tmp_path)
+    kb = WorkspaceIndex(workspace=tmp_path)
     kb.ensure_structure()
 
     # "running" and "jumped" in the body; search with base forms "run" and "jump"
     # Porter stemmer maps "running" -> "run" and "jumped" -> "jump"
-    kb.store("domains", "Forest Activity", "the runner was running and jumped over the stream", tags=["nature"])
+    write_kb_entry(kb.base, "domains", "Forest Activity", "the runner was running and jumped over the stream", tags=["nature"])
     results = kb._search_fts("run jump")
     assert len(results) > 0
     assert any("Forest" in r["title"] for r in results)
 
 
 def test_fts_bm25_ordering(tmp_path):
-    from picobot.agent.knowledge import KnowledgeBase
+    from picobot.agent.knowledge import WorkspaceIndex
 
-    kb = KnowledgeBase(workspace=tmp_path)
+    kb = WorkspaceIndex(workspace=tmp_path)
     kb.ensure_structure()
 
-    kb.store("domains", "Python heavy", "python python python is excellent for scripting tasks", tags=["language"])
-    kb.store("domains", "Python light", "this document covers many programming topics", tags=["programming"])
+    write_kb_entry(kb.base, "domains", "Python heavy", "python python python is excellent for scripting tasks", tags=["language"])
+    write_kb_entry(kb.base, "domains", "Python light", "this document covers many programming topics", tags=["programming"])
     results = kb._search_fts("python")
     assert len(results) >= 2
     titles = [r["title"] for r in results]
     assert titles.index("Python heavy") < titles.index("Python light")
 
 
-def test_fts_rebuild_on_store(tmp_path):
-    from picobot.agent.knowledge import KnowledgeBase
+def test_fts_rebuild_on_write(tmp_path):
+    """Writing new files and invalidating index should make them findable."""
+    from picobot.agent.knowledge import WorkspaceIndex
 
-    kb = KnowledgeBase(workspace=tmp_path)
+    kb = WorkspaceIndex(workspace=tmp_path)
     kb.ensure_structure()
 
-    kb.store("domains", "Entry Alpha", "unique content about alphanumeric codes and sequences", tags=[])
+    write_kb_entry(kb.base, "domains", "Entry Alpha", "unique content about alphanumeric codes and sequences", tags=[])
     results_a = kb._search_fts("alphanumeric")
     assert any("Alpha" in r["title"] for r in results_a)
 
-    kb.store("domains", "Entry Beta", "unique content about betamax recordings and tapes", tags=[])
+    write_kb_entry(kb.base, "domains", "Entry Beta", "unique content about betamax recordings and tapes", tags=[])
+    kb._invalidate_fts()
     results_b = kb._search_fts("betamax")
     assert any("Beta" in r["title"] for r in results_b)
 
 
 def test_fts_topic_filter(tmp_path):
-    from picobot.agent.knowledge import KnowledgeBase
+    from picobot.agent.knowledge import WorkspaceIndex
 
-    kb = KnowledgeBase(workspace=tmp_path)
+    kb = WorkspaceIndex(workspace=tmp_path)
     kb.ensure_structure()
 
-    kb.store("user", "User galaxy info", "galaxy is a great smartphone device from Samsung", tags=[])
-    kb.store("domains", "Domain galaxy info", "galaxy is a vast collection of stars in astronomy", tags=[])
+    write_kb_entry(kb.base, "user", "User galaxy info", "galaxy is a great smartphone device from Samsung", tags=[])
+    write_kb_entry(kb.base, "domains", "Domain galaxy info", "galaxy is a vast collection of stars in astronomy", tags=[])
     results = kb._search_fts("galaxy", topic="user")
     assert len(results) > 0
     assert all(r["path"].startswith("user/") for r in results)

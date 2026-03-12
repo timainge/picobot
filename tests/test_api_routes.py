@@ -175,15 +175,17 @@ def test_list_kb_topics(client, mock_services):
 
 
 def test_store_kb_entry(client, mock_services):
-    """POST /api/v1/kb/entries stores a new KB entry."""
+    """POST /api/v1/kb/entries stores a new KB entry by writing a file directly."""
     resp = client.post("/api/v1/kb/entries", json={
         "topic": "self",
-        "title": "Test Entry",
+        "title": "New Entry",
         "content": "Some content",
         "tags": ["test"],
     })
     assert resp.status_code == 200
-    mock_services.kb.store.assert_called_once()
+    # Endpoint writes files directly (no kb.store() call); verify file exists
+    entry_file = mock_services.kb.base / "self" / "new-entry.md"
+    assert entry_file.exists()
 
 
 def test_search_kb(client, mock_services):
