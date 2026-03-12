@@ -26,6 +26,30 @@ class ContextBuilder:
         self.index = WorkspaceIndex(workspace=workspace)
         self.skills = SkillsLoader(workspace)
 
+    def _detect_environment(self) -> dict:
+        """Auto-detect the runtime environment."""
+        import os
+        import shutil
+        import sys
+        env = {
+            "mode": "container" if os.environ.get("PICOBOT_CONTAINER") else "local",
+            "os": platform.system(),
+            "os_version": platform.mac_ver()[0] if platform.system() == "Darwin" else platform.release(),
+            "python": sys.executable,
+            "python_version": platform.python_version(),
+            "shell": os.environ.get("SHELL", "bash"),
+            "pkg_manager": None,
+        }
+        if os.environ.get("PICOBOT_CONTAINER"):
+            env["pkg_manager"] = "apt"
+        elif shutil.which("brew"):
+            env["pkg_manager"] = "homebrew"
+        elif shutil.which("apt-get"):
+            env["pkg_manager"] = "apt"
+        elif shutil.which("dnf"):
+            env["pkg_manager"] = "dnf"
+        return env
+
     def build_system_prompt(self, skill_names: list[str] | None = None) -> str:
         """
         Build the system prompt from bootstrap files, memory, and skills.
@@ -40,6 +64,21 @@ class ContextBuilder:
 
         # Core identity
         parts.append(self._get_identity())
+
+        # Environment context
+        env = self._detect_environment()
+        pkg_str = f"  →  {env['pkg_manager']} install <pkg>" if env['pkg_manager'] else ""
+        shell_note = "  [persistent session — cd, source, export persist across exec calls]"
+        env_block = (
+            f"## Execution Environment\n\n"
+            f"Mode: {env['mode']}\n"
+            f"OS: {env['os']} {env['os_version']}\n"
+            f"Package manager: {env['pkg_manager'] or 'unknown'}{pkg_str}\n"
+            f"Python: {env['python']}  ({env['python_version']})\n"
+            f"Shell: {env['shell']}{shell_note}\n"
+            f"Scratch: tmp/  (session-scoped, ephemeral, not git-tracked)\n"
+        )
+        parts.append(env_block)
 
         # Bootstrap files
         bootstrap = self._load_bootstrap_files()

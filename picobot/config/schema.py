@@ -110,6 +110,57 @@ class ToolsConfig(BaseModel):
     mcp_security: MCPSecurityConfig = Field(default_factory=MCPSecurityConfig)
 
 
+class ExecSandboxConfig(BaseModel):
+    """Execution sandbox configuration."""
+    enabled: bool = True
+    persistent_shell: bool = True
+    timeout_seconds: int = 60
+    deny_patterns: list[str] = Field(default_factory=list)
+
+
+class FilesystemSandboxConfig(BaseModel):
+    """Filesystem sandbox configuration."""
+    restrict_to_workspace: bool = False
+    allow_paths: list[str] = Field(default_factory=list)
+    block_paths: list[str] = Field(default_factory=list)
+    tmp: str = "session"  # "session" | "persistent" | "disabled"
+
+
+class NetworkSandboxConfig(BaseModel):
+    """Network sandbox configuration."""
+    enabled: bool = True
+    egress_allowlist: list[str] = Field(default_factory=list)
+    block_domains: list[str] = Field(default_factory=list)
+
+
+class BudgetSandboxConfig(BaseModel):
+    """Budget sandbox configuration."""
+    max_tokens_per_session: int | None = None
+    max_cost_usd_per_session: float | None = None
+    max_tool_iterations: int = 200
+    soft_limit: int = 20
+
+
+class WritePolicyConfig(BaseModel):
+    """Write policy configuration."""
+    protected_files: list[str] = Field(default_factory=lambda: [
+        "AGENTS.md", "SOUL.md", "IDENTITY.md"
+    ])
+    require_confirmation: list[str] = Field(default_factory=lambda: [
+        "USER.md", "skills/*/SKILL.md"
+    ])
+
+
+class SandboxConfig(BaseModel):
+    """Unified sandbox configuration."""
+    mode: str = "local"  # "local" | "container"
+    exec: ExecSandboxConfig = Field(default_factory=ExecSandboxConfig)
+    filesystem: FilesystemSandboxConfig = Field(default_factory=FilesystemSandboxConfig)
+    network: NetworkSandboxConfig = Field(default_factory=NetworkSandboxConfig)
+    budget: BudgetSandboxConfig = Field(default_factory=BudgetSandboxConfig)
+    write_policy: WritePolicyConfig = Field(default_factory=WritePolicyConfig)
+
+
 class Config(BaseSettings):
     """Root configuration for picobot."""
     agents: AgentsConfig = Field(default_factory=AgentsConfig)
@@ -117,6 +168,7 @@ class Config(BaseSettings):
     tools: ToolsConfig = Field(default_factory=ToolsConfig)
     knowledge: KnowledgeConfig = Field(default_factory=KnowledgeConfig)
     plugins: PluginsConfig = Field(default_factory=PluginsConfig)
+    sandbox: SandboxConfig = Field(default_factory=SandboxConfig)
 
     @property
     def workspace_path(self) -> Path:

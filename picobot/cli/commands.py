@@ -439,6 +439,23 @@ def clean(
         else:
             console.print("[dim]  No non-heartbeat cron jobs to clean[/dim]")
 
+    # 6. Session tmp dirs
+    sessions_dir = base / "sessions"
+    if sessions_dir.exists():
+        tmp_count = 0
+        for session_dir in sessions_dir.iterdir():
+            if session_dir.is_dir():
+                tmp_dir = session_dir / "tmp"
+                if tmp_dir.exists():
+                    shutil.rmtree(tmp_dir)
+                    tmp_count += 1
+        if tmp_count:
+            console.print(f"[green]✓[/green] Cleaned {tmp_count} session tmp dir(s)")
+        else:
+            console.print("[dim]  No session tmp dirs to clean[/dim]")
+    else:
+        console.print("[dim]  No session tmp dirs to clean[/dim]")
+
 
 def _create_workspace_templates(workspace: Path):
     """Create default workspace template files."""
@@ -489,6 +506,40 @@ When storing knowledge:
 4. Write via `write_file` to the appropriate topic directory
 
 Per-topic README.md files contain write templates — read them if unsure about format.
+
+## Scratch Space
+
+Use `tmp/` for working files, intermediate outputs, and anything you don't need to keep.
+`tmp/` is session-scoped, not git-tracked, and cleaned by `picobot clean`.
+Do not put outputs you want to persist in `tmp/`.
+
+## Python Projects
+
+For multi-file Python work, create a project in `~/Projects/`:
+  git init ~/Projects/<name>
+  cd ~/Projects/<name> && python -m venv .venv
+
+Register it in knowledge so you can find it again:
+  write_file knowledge/projects/<name>.md with title, path, and description.
+
+Work in the project repo, not in the workspace.
+
+## Git
+
+Your workspace is a git repository. Commit meaningful changes as you work:
+  exec("git add -A && git commit -m 'short description'")
+
+Commit when you: store a knowledge entry, finish a task, or make a notable change.
+Don't commit `tmp/` files (gitignored).
+
+## What You Can and Cannot Edit
+
+You own: TODO.md, HEARTBEAT.md, knowledge/, tmp/, skills/ (create new skills freely)
+Human-owned (do not write directly): AGENTS.md, SOUL.md, IDENTITY.md
+Ask before writing: USER.md
+
+To suggest changes to AGENTS.md or SOUL.md, write a knowledge journal entry describing
+what you'd change and why. The human will review and apply it.
 
 ## General Guidelines
 

@@ -18,6 +18,39 @@ def get_data_dir() -> Path:
     return get_data_path()
 
 
+def _migrate_config(data: dict) -> dict:
+    """Migrate old config fields to sandbox section if not already present."""
+    if "sandbox" in data:
+        return data  # already migrated
+    sandbox = {}
+    # tools.exec.timeout -> sandbox.exec.timeout_seconds
+    tools = data.get("tools", {})
+    exec_cfg = tools.get("exec", {})
+    if "timeout" in exec_cfg:
+        sandbox.setdefault("exec", {})["timeout_seconds"] = exec_cfg["timeout"]
+    # tools.restrict_to_workspace -> sandbox.filesystem.restrict_to_workspace
+    # Handle both camelCase (raw JSON) and snake_case keys
+    restrict = tools.get("restrict_to_workspace", tools.get("restrictToWorkspace"))
+    if restrict is not None:
+        sandbox.setdefault("filesystem", {})["restrict_to_workspace"] = restrict
+    allow = tools.get("allow_paths", tools.get("allowPaths"))
+    if allow is not None:
+        sandbox.setdefault("filesystem", {})["allow_paths"] = allow
+    block = tools.get("block_paths", tools.get("blockPaths"))
+    if block is not None:
+        sandbox.setdefault("filesystem", {})["block_paths"] = block
+    # agents.defaults.max_tool_iterations -> sandbox.budget.max_tool_iterations
+    agents = data.get("agents", {})
+    defaults = agents.get("defaults", {})
+    max_iters = defaults.get("max_tool_iterations", defaults.get("maxToolIterations"))
+    if max_iters is not None:
+        sandbox.setdefault("budget", {})["max_tool_iterations"] = max_iters
+    if sandbox:
+        data = dict(data)
+        data["sandbox"] = sandbox
+    return data
+
+
 def load_config(config_path: Path | None = None) -> Config:
     """Load configuration from file or create default."""
     path = config_path or get_config_path()
@@ -26,6 +59,7 @@ def load_config(config_path: Path | None = None) -> Config:
         try:
             with open(path) as f:
                 data = json.load(f)
+            data = _migrate_config(data)
             return Config.model_validate(convert_keys(data))
         except (json.JSONDecodeError, ValueError) as e:
             print(f"Warning: Failed to load config from {path}: {e}")

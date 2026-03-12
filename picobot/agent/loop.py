@@ -30,7 +30,7 @@ from picobot.agent.tools.mcp_client import MCP_AVAILABLE, MCPClientManager
 from picobot.agent.tools.pathguard import PathGuard
 from picobot.agent.tools.registry import ToolRegistry
 from picobot.agent.tools.search import SearchTool
-from picobot.agent.tools.shell import ExecTool
+from picobot.agent.tools.shell import ExecTool, PersistentShell
 from picobot.agent.tools.spawn import SpawnTool
 from picobot.agent.tools.subagent_status import CheckSubagentsTool
 from picobot.agent.tools.subagent_wait import WaitForSubagentsTool
@@ -513,6 +513,22 @@ class AgentLoop:
 
         stop_hook_fired = False  # Track whether we've nudged about running sub-agents
 
+        # Create persistent shell and wire into ExecTool
+        _shell: PersistentShell | None = None
+        _shell = PersistentShell(cwd=str(self.workspace), timeout=self.exec_config.timeout)
+
+        # Wire session-scoped tmp dir and persistent shell into tools
+        _session_id = session_key.replace(":", "_").replace("/", "_")
+        _session_tmp = Path.home() / ".picobot" / "sessions" / _session_id / "tmp"
+        for _tool_name in ("read_file", "write_file", "edit_file", "list_dir"):
+            _t = self.tools.get(_tool_name)
+            if _t is not None:
+                _t._session_tmp = _session_tmp
+        exec_tool = self.tools.get("exec")
+        if exec_tool is not None:
+            exec_tool._shell = _shell
+            exec_tool._session_tmp = _session_tmp
+
         try:
             while iteration < self.max_iterations:
                 iteration += 1
@@ -669,6 +685,12 @@ class AgentLoop:
                     final_content = response.content
                     break
         finally:
+            # Close persistent shell
+            if _shell is not None:
+                try:
+                    await _shell.close()
+                except Exception:
+                    pass
             # Close browser if it was launched during this session
             if self.browser_manager is not None and self.browser_manager.is_launched:
                 await self.browser_manager.close()
@@ -691,9 +713,15 @@ class AgentLoop:
         preview = final_content[:120] + "..." if len(final_content) > 120 else final_content
         logger.info(f"Response: {preview}")
 
-        # Git commit workspace changes
+        # Git commit workspace changes (session stop hook)
         git = WorkspaceGit(self.workspace)
-        sha = git.commit(f"session {session_key}: {tc_logger.get_summary()}")
+        if git.has_uncommitted_changes():
+            changed = git.list_changed_files()
+            files_summary = ", ".join(changed[:5]) + ("..." if len(changed) > 5 else "")
+            commit_msg = f"session {session_key}: {tc_logger.get_summary()} [{files_summary}]"
+            sha = git.commit_all(commit_msg)
+        else:
+            sha = None
         tc_logger.write_session_end(commit_sha=sha)
 
         # Save to session

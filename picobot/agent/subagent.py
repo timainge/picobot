@@ -19,7 +19,7 @@ from picobot.agent.tools.browser import PLAYWRIGHT_AVAILABLE
 from picobot.agent.tools.filesystem import EditFileTool, ListDirTool, ReadFileTool, WriteFileTool
 from picobot.agent.tools.pathguard import PathGuard
 from picobot.agent.tools.registry import ToolRegistry
-from picobot.agent.tools.shell import ExecTool
+from picobot.agent.tools.shell import ExecTool, PersistentShell
 from picobot.agent.tools.tool_search import ToolSearchTool
 from picobot.agent.tools.web import WebFetchTool, WebSearchTool
 from picobot.providers.base import LLMProvider
@@ -202,6 +202,7 @@ class SubagentManager:
         """Execute the subagent task."""
         logger.info(f"Subagent [{task_id}] starting: {label}")
         browser_manager = None
+        sub_shell: PersistentShell | None = None
         state = self._live_state.get(task_id, {})
         requested_extras = set(extra_tools) if extra_tools else set()
 
@@ -213,15 +214,19 @@ class SubagentManager:
                 block_paths=self.block_paths,
             )
             tools = ToolRegistry()
+            sub_session_tmp = Path.home() / ".picobot" / "sessions" / f"subagent_{task_id}" / "tmp"
             # Core tools — always registered
-            tools.register(ReadFileTool(guard=guard, workspace=self.workspace))
-            tools.register(WriteFileTool(guard=guard, workspace=self.workspace))
-            tools.register(EditFileTool(guard=guard, workspace=self.workspace))
-            tools.register(ListDirTool(guard=guard, workspace=self.workspace))
+            tools.register(ReadFileTool(guard=guard, workspace=self.workspace, session_tmp=sub_session_tmp))
+            tools.register(WriteFileTool(guard=guard, workspace=self.workspace, session_tmp=sub_session_tmp))
+            tools.register(EditFileTool(guard=guard, workspace=self.workspace, session_tmp=sub_session_tmp))
+            tools.register(ListDirTool(guard=guard, workspace=self.workspace, session_tmp=sub_session_tmp))
+            sub_shell = PersistentShell(cwd=str(self.workspace), timeout=self.exec_config.timeout)
             tools.register(ExecTool(
                 working_dir=str(self.workspace),
                 timeout=self.exec_config.timeout,
                 path_guard=guard,
+                shell=sub_shell,
+                session_tmp=sub_session_tmp,
             ))
 
             # Optional tools — only registered if explicitly requested
@@ -350,6 +355,11 @@ class SubagentManager:
                 f"[Sub-agent \"{label}\" ({task_id}) failed]\nError: {str(e)[:500]}"
             )
         finally:
+            if sub_shell is not None:
+                try:
+                    await sub_shell.close()
+                except Exception:
+                    pass
             if browser_manager is not None and browser_manager.is_launched:
                 await browser_manager.close()
             # Cancel any pending timers

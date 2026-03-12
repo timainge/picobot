@@ -159,7 +159,7 @@ class WorkspaceGit:
 
         gitignore = self.workspace / ".gitignore"
         if not gitignore.exists():
-            gitignore.write_text("__pycache__/\n*.pyc\n.DS_Store\n")
+            gitignore.write_text("tmp/\n__pycache__/\n*.pyc\n.DS_Store\n")
 
         self._run("add", "-A")
         self._run("commit", "-m", "initial workspace")
@@ -192,3 +192,20 @@ class WorkspaceGit:
         self._run("add", "-A")
         self._run("commit", "-m", message)
         return self._run("rev-parse", "--short", "HEAD") or None
+
+    def has_uncommitted_changes(self) -> bool:
+        """Return True if there are staged or unstaged changes in the workspace."""
+        return bool(self._run("status", "--porcelain"))
+
+    def list_changed_files(self) -> list[str]:
+        """Return list of changed file paths (relative to workspace)."""
+        output = self._run("status", "--porcelain")
+        files = []
+        for line in output.splitlines():
+            if line.strip():
+                files.append(line[3:].strip())
+        return files
+
+    def commit_all(self, message: str) -> str | None:
+        """Stage all changes and commit. Alias for commit()."""
+        return self.commit(message)

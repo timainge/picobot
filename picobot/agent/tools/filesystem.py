@@ -1,20 +1,66 @@
 """File system tools: read, write, edit."""
 
+from fnmatch import fnmatch
 from pathlib import Path
 from typing import Any
 
 from picobot.agent.tools.base import Tool
 from picobot.agent.tools.pathguard import PathGuard
 
+# Files agents must not write directly (human-owned config).
+# Pass protected_files=[] to disable enforcement.
+_DEFAULT_PROTECTED_FILES = ["AGENTS.md", "SOUL.md", "IDENTITY.md"]
+# Files that require explicit human confirmation before writing.
+_DEFAULT_REQUIRE_CONFIRMATION = ["USER.md", "skills/*/SKILL.md"]
 
-def _resolve_path(path: str, guard: PathGuard | None = None, workspace: Path | None = None) -> Path:
+
+def _check_write_policy(
+    path: Path,
+    workspace: Path | None,
+    protected_files: list[str],
+    require_confirmation: list[str],
+) -> str | None:
+    """Return an error string if writing to *path* is blocked, else None."""
+    if workspace and path.is_relative_to(workspace):
+        rel = str(path.relative_to(workspace))
+    else:
+        rel = path.name
+
+    for pattern in protected_files:
+        if fnmatch(rel, pattern):
+            return (
+                f"Write blocked: {rel} is a protected file (human-owned config). "
+                f"To suggest changes, write a knowledge entry describing what you'd change and why."
+            )
+    for pattern in require_confirmation:
+        if fnmatch(rel, pattern):
+            return (
+                f"Write to {rel} requires human confirmation. "
+                f"Describe the intended change in a knowledge entry for human review."
+            )
+    return None
+
+
+def _resolve_path(path: str, guard: PathGuard | None = None, workspace: Path | None = None, session_tmp: Path | None = None) -> Path:
     """Resolve path and enforce access control.
 
     If *workspace* is set and *path* is relative (not absolute, not ~/…),
     it is resolved against the workspace directory so agents can use short
     paths like ``data/config.json`` instead of long absolute paths.
+
+    If *session_tmp* is set and the path starts with ``tmp/`` (or is exactly
+    ``tmp``), it is routed to the session-scoped scratch directory instead of
+    the workspace, keeping ephemeral files out of git history.
     """
     p = Path(path)
+    # Session-scoped scratch routing: tmp/ → session_tmp
+    if session_tmp is not None and not p.is_absolute() and not path.startswith("~"):
+        parts = p.parts
+        if parts and parts[0] == "tmp":
+            session_tmp.mkdir(parents=True, exist_ok=True)
+            resolved = (session_tmp / Path(*parts[1:])).resolve() if len(parts) > 1 else session_tmp.resolve()
+            return resolved
+    # Existing logic
     if workspace and not p.is_absolute() and not path.startswith("~"):
         resolved = (workspace / p).resolve()
     else:
@@ -29,7 +75,7 @@ def _resolve_path(path: str, guard: PathGuard | None = None, workspace: Path | N
 class ReadFileTool(Tool):
     """Tool to read file contents."""
 
-    def __init__(self, guard: PathGuard | None = None, allowed_dir: Path | None = None, workspace: Path | None = None):
+    def __init__(self, guard: PathGuard | None = None, allowed_dir: Path | None = None, workspace: Path | None = None, session_tmp: Path | None = None):
         if guard:
             self._guard = guard
         elif allowed_dir:
@@ -37,6 +83,7 @@ class ReadFileTool(Tool):
         else:
             self._guard = None
         self._workspace = workspace
+        self._session_tmp = session_tmp
 
     @property
     def name(self) -> str:
@@ -61,7 +108,7 @@ class ReadFileTool(Tool):
 
     async def execute(self, path: str, **kwargs: Any) -> str:
         try:
-            file_path = _resolve_path(path, self._guard, self._workspace)
+            file_path = _resolve_path(path, self._guard, self._workspace, self._session_tmp)
             if not file_path.exists():
                 return f"Error: File not found: {path}"
             if not file_path.is_file():
@@ -78,7 +125,7 @@ class ReadFileTool(Tool):
 class WriteFileTool(Tool):
     """Tool to write content to a file."""
 
-    def __init__(self, guard: PathGuard | None = None, allowed_dir: Path | None = None, workspace: Path | None = None):
+    def __init__(self, guard: PathGuard | None = None, allowed_dir: Path | None = None, workspace: Path | None = None, session_tmp: Path | None = None, protected_files: list[str] | None = None, require_confirmation: list[str] | None = None):
         if guard:
             self._guard = guard
         elif allowed_dir:
@@ -86,6 +133,9 @@ class WriteFileTool(Tool):
         else:
             self._guard = None
         self._workspace = workspace
+        self._session_tmp = session_tmp
+        self._protected_files = _DEFAULT_PROTECTED_FILES if protected_files is None else protected_files
+        self._require_confirmation = _DEFAULT_REQUIRE_CONFIRMATION if require_confirmation is None else require_confirmation
 
     @property
     def name(self) -> str:
@@ -114,7 +164,10 @@ class WriteFileTool(Tool):
 
     async def execute(self, path: str, content: str, **kwargs: Any) -> str:
         try:
-            file_path = _resolve_path(path, self._guard, self._workspace)
+            file_path = _resolve_path(path, self._guard, self._workspace, self._session_tmp)
+            policy_error = _check_write_policy(file_path, self._workspace, self._protected_files, self._require_confirmation)
+            if policy_error:
+                return f"Error: {policy_error}"
             file_path.parent.mkdir(parents=True, exist_ok=True)
             file_path.write_text(content, encoding="utf-8")
             return f"Successfully wrote {len(content)} bytes to {path}"
@@ -127,7 +180,7 @@ class WriteFileTool(Tool):
 class EditFileTool(Tool):
     """Tool to edit a file by replacing text."""
 
-    def __init__(self, guard: PathGuard | None = None, allowed_dir: Path | None = None, workspace: Path | None = None):
+    def __init__(self, guard: PathGuard | None = None, allowed_dir: Path | None = None, workspace: Path | None = None, session_tmp: Path | None = None, protected_files: list[str] | None = None, require_confirmation: list[str] | None = None):
         if guard:
             self._guard = guard
         elif allowed_dir:
@@ -135,6 +188,9 @@ class EditFileTool(Tool):
         else:
             self._guard = None
         self._workspace = workspace
+        self._session_tmp = session_tmp
+        self._protected_files = _DEFAULT_PROTECTED_FILES if protected_files is None else protected_files
+        self._require_confirmation = _DEFAULT_REQUIRE_CONFIRMATION if require_confirmation is None else require_confirmation
 
     @property
     def name(self) -> str:
@@ -167,7 +223,10 @@ class EditFileTool(Tool):
 
     async def execute(self, path: str, old_text: str, new_text: str, **kwargs: Any) -> str:
         try:
-            file_path = _resolve_path(path, self._guard, self._workspace)
+            file_path = _resolve_path(path, self._guard, self._workspace, self._session_tmp)
+            policy_error = _check_write_policy(file_path, self._workspace, self._protected_files, self._require_confirmation)
+            if policy_error:
+                return f"Error: {policy_error}"
             if not file_path.exists():
                 return f"Error: File not found: {path}"
 
@@ -194,7 +253,7 @@ class EditFileTool(Tool):
 class ListDirTool(Tool):
     """Tool to list directory contents."""
 
-    def __init__(self, guard: PathGuard | None = None, allowed_dir: Path | None = None, workspace: Path | None = None):
+    def __init__(self, guard: PathGuard | None = None, allowed_dir: Path | None = None, workspace: Path | None = None, session_tmp: Path | None = None):
         if guard:
             self._guard = guard
         elif allowed_dir:
@@ -202,6 +261,7 @@ class ListDirTool(Tool):
         else:
             self._guard = None
         self._workspace = workspace
+        self._session_tmp = session_tmp
 
     @property
     def name(self) -> str:
@@ -226,7 +286,7 @@ class ListDirTool(Tool):
 
     async def execute(self, path: str, **kwargs: Any) -> str:
         try:
-            dir_path = _resolve_path(path, self._guard, self._workspace)
+            dir_path = _resolve_path(path, self._guard, self._workspace, self._session_tmp)
             if not dir_path.exists():
                 return f"Error: Directory not found: {path}"
             if not dir_path.is_dir():
