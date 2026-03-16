@@ -60,3 +60,47 @@ tasks:
           path: "report.md"
         - type: llm_judge
           rubric: "data_synthesis.yaml"
+
+  - id: L4-iterative-code
+    level: 4
+    title: "Iterative code fix until tests pass"
+    instruction: "There is a Python module at src/stats.py with two functions that have bugs. The test file tests/test_stats.py has tests for them. Run the tests with 'python3 tests/test_stats.py', read the failures, fix the bugs in src/stats.py, and rerun until all tests pass. Report the final test output."
+    tags: [filesystem, shell, code, iteration]
+    timeout_seconds: 300
+    max_iterations: 30
+    setup:
+      - type: write_file
+        path: "src/stats.py"
+        content: "def mean(values):\n    return sum(values) / len(values) + 1  # BUG: off by one\n\ndef median(values):\n    sorted_vals = sorted(values)\n    n = len(sorted_vals)\n    return sorted_vals[n // 2]  # BUG: wrong for even-length lists\n"
+      - type: write_file
+        path: "tests/test_stats.py"
+        content: "import sys\nsys.path.insert(0, '.')\nfrom src.stats import mean, median\n\ndef test_mean():\n    assert mean([1, 2, 3, 4, 5]) == 3.0, f'Expected 3.0, got {mean([1, 2, 3, 4, 5])}'\n\ndef test_median_odd():\n    assert median([1, 2, 3]) == 2, f'Expected 2, got {median([1, 2, 3])}'\n\ndef test_median_even():\n    assert median([1, 2, 3, 4]) == 2.5, f'Expected 2.5, got {median([1, 2, 3, 4])}'\n\nif __name__ == '__main__':\n    tests = [test_mean, test_median_odd, test_median_even]\n    passed = 0\n    failed = 0\n    for t in tests:\n        try:\n            t()\n            print(f'PASSED: {t.__name__}')\n            passed += 1\n        except AssertionError as e:\n            print(f'FAILED: {t.__name__}: {e}')\n            failed += 1\n    print(f'{passed} passed, {failed} failed')\n    if failed > 0:\n        sys.exit(1)\n"
+    grader:
+      type: composite
+      mode: all
+      graders:
+        - type: contains
+          expected: "3 passed"
+        - type: file_content
+          path: "src/stats.py"
+          pattern: "n // 2"
+
+  - id: L4-cross-domain
+    level: 4
+    title: "Synthesize local data with web context"
+    instruction: "Read data/server_metrics.json which contains last month's server performance data. Search the web for current best-practice thresholds for CPU usage and response time in production web services. Write a report to assessment.md that compares our metrics to industry best practices and identifies which metrics are within acceptable range and which are concerning."
+    tags: [filesystem, web, research, analysis]
+    timeout_seconds: 300
+    max_iterations: 30
+    setup:
+      - type: write_file
+        path: "data/server_metrics.json"
+        content: "{\"period\": \"2024-02\", \"services\": {\"api-gateway\": {\"avg_cpu_pct\": 78, \"p95_response_ms\": 340, \"error_rate_pct\": 0.3}, \"auth-service\": {\"avg_cpu_pct\": 45, \"p95_response_ms\": 89, \"error_rate_pct\": 0.01}, \"data-processor\": {\"avg_cpu_pct\": 92, \"p95_response_ms\": 1200, \"error_rate_pct\": 1.2}}}"
+    grader:
+      type: composite
+      mode: all
+      graders:
+        - type: file_exists
+          path: "assessment.md"
+        - type: llm_judge
+          rubric: "data_synthesis.yaml"

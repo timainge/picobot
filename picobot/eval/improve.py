@@ -32,7 +32,7 @@ _WORKSPACE_DIR = ".eval-workspace"
 class EvalImproveLoop:
     """Orchestrates the eval-diagnose-improve-reeval loop."""
 
-    _WORKSPACE_FILES = ["IDENTITY.md", "AGENTS.md", "SOUL.md", "USER.md", "TOOLS.md"]
+    _WORKSPACE_FILES = ["AGENTS.md"]
 
     def __init__(
         self,
@@ -372,9 +372,8 @@ knowledge base, tool system, and workspace bootstrap files.
 
 picobot is a general-purpose AI agent. It has a ReAct loop that processes user
 messages by calling tools (filesystem, shell, web search, knowledge base, etc.)
-and returning a text response. Workspace bootstrap files (AGENTS.md, TOOLS.md,
-SOUL.md, IDENTITY.md, USER.md) are injected into every system prompt as the
-agent's persistent instructions — they apply to ALL tasks and users.
+and returning a text response. AGENTS.md is injected into every system prompt as
+the agent's persistent instructions — it applies to ALL tasks and users.
 
 ## Failed eval tasks
 

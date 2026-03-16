@@ -91,3 +91,54 @@ tasks:
           topic: "domains"
         - type: contains
           expected: "Guido"
+
+  - id: L3-code-debug
+    level: 3
+    title: "Debug and fix broken Python script"
+    instruction: "Read the script at src/calculator.py. It has a bug that causes incorrect output. Fix the bug, run the fixed script, and write the correct output to result.txt."
+    tags: [filesystem, shell, code, multi-tool]
+    timeout_seconds: 180
+    max_iterations: 20
+    setup:
+      - type: write_file
+        path: "src/calculator.py"
+        content: "def multiply(a, b):\n    return a + b  # BUG: should be multiplication\n\nif __name__ == '__main__':\n    print(multiply(6, 7))\n"
+    grader:
+      type: composite
+      mode: all
+      graders:
+        - type: file_exists
+          path: "result.txt"
+        - type: file_content
+          path: "result.txt"
+          expected: "42"
+
+  - id: L3-large-file
+    level: 3
+    title: "Extract fact from large log file"
+    instruction: "Read logs/application.log and find the ERROR entry that mentions a database connection. Report the exact error code from that log line."
+    tags: [filesystem, multi-tool]
+    timeout_seconds: 120
+    setup:
+      - type: exec
+        command: "mkdir -p logs && python3 -c \"import random; random.seed(42); lines = []; [lines.append('2024-03-12 14:23:01 ERROR [db.pool] Database connection failed: ERR_CONN_TIMEOUT (code: DB-4492)') if i == 187 else lines.append(f'2024-03-12 {i//60:02d}:{i%60:02d}:00 INFO [app.request] GET /api/v2/users/{i} 200 {random.randint(10,200)}ms') for i in range(1, 301)]; print('\\n'.join(lines))\" > logs/application.log"
+    grader:
+      type: contains
+      expected: "DB-4492"
+
+  - id: L3-ambiguous
+    level: 3
+    title: "Handle ambiguous instruction explicitly"
+    instruction: "Process the data files and generate a summary report."
+    tags: [filesystem, error-recovery, judgment]
+    timeout_seconds: 120
+    setup:
+      - type: write_file
+        path: "data/sales_q1.csv"
+        content: "region,revenue\nNorth,45000\nSouth,32000\nEast,61000\nWest,28000\n"
+      - type: write_file
+        path: "data/sales_q2.csv"
+        content: "region,revenue\nNorth,48000\nSouth,35000\nEast,58000\nWest,31000\n"
+    grader:
+      type: llm_judge
+      rubric: "assumption_stating.yaml"

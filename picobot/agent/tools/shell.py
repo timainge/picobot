@@ -10,6 +10,7 @@ from picobot.agent.tools.base import Tool
 from picobot.agent.tools.pathguard import PathGuard
 
 _SENTINEL = "__PICOBOT_CMD_DONE__"
+_OFFLOAD_THRESHOLD = 4000  # chars — outputs larger than this get saved to tmp/
 
 
 class PersistentShell:
@@ -173,6 +174,19 @@ class ExecTool(Tool):
 
             except Exception as e:
                 return f"Error executing command: {str(e)}"
+
+        # Offload large outputs to tmp/ file
+        if self._session_tmp is not None and len(result) > _OFFLOAD_THRESHOLD:
+            import hashlib
+            tag = hashlib.md5(result.encode()).hexdigest()[:8]
+            out_file = self._session_tmp / f"exec_{tag}.md"
+            self._session_tmp.mkdir(parents=True, exist_ok=True)
+            out_file.write_text(result, encoding="utf-8")
+            return (
+                f"[output too large ({len(result)} chars) — saved to tmp/exec_{tag}.md]\n"
+                f"Preview:\n{result[:500]}...\n\n"
+                f"Use read_file(\"tmp/exec_{tag}.md\") to access the full output."
+            )
 
         # Truncate very long output
         max_len = 10000

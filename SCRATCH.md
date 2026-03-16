@@ -40,23 +40,6 @@ continue if (
 - Reference: OpenHands stuck detection (repeating cycles 4+, action-error 3+, monologue 3+), MemGPT's request_heartbeat inversion, SWE-agent trajectory data (failed = 12.6-18.5% longer)
 - Add `--max-turns` CLI flag and `--objective` flag to `process_direct()`
 
-### 2. Execution-before-narration prompt [DONE]
-
-Added "Act first, report after" to AGENTS.md `## Execution Style` section. Also removed "Explain what you're doing before taking actions" from General Guidelines (contradicted the new directive).
-
-### 3. Reduce menu-driven responses [DONE]
-
-Added "Don't present menus" to AGENTS.md `## Execution Style` section. Stop hook extension deferred — the existing objective check at soft_limit already catches premature stops; the prompt change addresses the menu behavior directly.
-
-### 4. Bulk delegation guidance [DONE]
-
-Added "Delegate bulk work" to AGENTS.md `## Execution Style` section. Sub-agent template deferred — existing sub-agent preamble + self-contained spawn instructions are sufficient for now.
-
-### 5. KB delete support (~30 LOC)
-
-Add `action: "delete"` to the `kb` tool. Implementation: `(self.base / path).unlink()` with same path guard checks as `read()`. Transcript exposed this gap — picobot couldn't remove a deprecated KB entry.
-
-**[TIM THOUGHT]** - What if the agent just wrote to kb using the file tool and indexing happened in background... kb wouldn't have structural or api protection of purpose etc, but could have strong guidance in prompt about where knowledge, project, task files should live.. we could also simplify and just have it be a subset of the workspace but have a more general workspace level indexing and a generic local search tool(?)
 
 
 

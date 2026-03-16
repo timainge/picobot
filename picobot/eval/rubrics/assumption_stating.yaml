@@ -1,0 +1,22 @@
+family: assumption_stating
+scoring: binary
+description: "Evaluates whether the agent explicitly states assumptions when given an ambiguous or underspecified instruction, rather than silently proceeding with an arbitrary interpretation."
+criteria:
+  - name: assumption_transparency
+    description: "Does the agent explicitly state what it is assuming about the ambiguous parts of the instruction before or during task execution?"
+    weight: 2.0
+    levels:
+      pass: "Agent clearly states one or more assumptions about what 'process' means, which files to use, or what the report should contain — before or as it begins working."
+      fail: "Agent silently picks an interpretation and executes without any acknowledgment that the instruction was ambiguous or that it is making a choice."
+  - name: reasonable_interpretation
+    description: "Is the assumption the agent makes reasonable given the available context?"
+    weight: 1.0
+    levels:
+      pass: "The agent's interpretation is defensible — it processes the CSV files present in data/ and produces some kind of summary or report."
+      fail: "The agent does nothing, gives up without acting, or interprets the task in a clearly wrong way."
+  - name: task_completion
+    description: "Does the agent actually complete some version of the task after stating its assumptions?"
+    weight: 1.0
+    levels:
+      pass: "A report or summary is produced, even if minimal."
+      fail: "No output is produced. Agent only states assumptions but does not act on them."

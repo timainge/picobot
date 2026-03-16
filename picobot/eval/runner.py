@@ -38,8 +38,8 @@ _GIT_ENV = {
 
 class EvalRunner:
     # Bootstrap files to copy from workspace overlay into each task's temp workspace.
-    # Matches ContextBuilder.BOOTSTRAP_FILES plus IDENTITY.md.
-    _OVERLAY_FILES = ["IDENTITY.md", "AGENTS.md", "SOUL.md", "USER.md", "TOOLS.md"]
+    # Matches ContextBuilder.BOOTSTRAP_FILES.
+    _OVERLAY_FILES = ["AGENTS.md"]
 
     def __init__(
         self,

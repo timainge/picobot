@@ -7,7 +7,7 @@ picobot/
   cli/commands.py                 — typer app: init, wipe, clean, agent, status, cron, daemon, kb
   agent/
     loop.py                       — ReAct loop with budget management, error recovery, retry
-    context.py                    — system prompt assembly (identity + knowledge + skills + TODOs)
+    context.py                    — system prompt assembly (identity + workspace tree + builtin tools + KB + skills + TODOs)
     events.py                     — streaming event types (TextDelta, ReasoningDelta, ToolCall*)
     knowledge.py                  — progressive KB (topics, YAML frontmatter, search, git sync)
     skills.py                     — skill loading from workspace (seeded from builtins on init)
@@ -57,7 +57,7 @@ picobot/
 
 The core is `process_direct()` in `loop.py` — a ReAct (Reason + Act) loop:
 
-1. Build system prompt (identity + KB context + TODO + skills)
+1. Build system prompt (identity → workspace tree → env → AGENTS.md → builtin tools → KB → tool groups → TODO → skills)
 2. Send messages to LLM via LiteLLM provider
 3. If LLM returns tool calls, execute them and feed results back
 4. If LLM returns text, that's the response

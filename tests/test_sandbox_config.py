@@ -89,9 +89,7 @@ def test_sandbox_config_defaults():
     assert sc.budget.max_cost_usd_per_session is None
     assert sc.budget.max_tool_iterations == 200
     assert sc.budget.soft_limit == 20
-    assert "AGENTS.md" in sc.write_policy.protected_files
-    assert "SOUL.md" in sc.write_policy.protected_files
-    assert "IDENTITY.md" in sc.write_policy.protected_files
+    assert sc.write_policy.protected_files == ["AGENTS.md"]
 
 
 def test_config_has_sandbox_attribute():

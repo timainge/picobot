@@ -9,9 +9,9 @@ from picobot.agent.tools.pathguard import PathGuard
 
 # Files agents must not write directly (human-owned config).
 # Pass protected_files=[] to disable enforcement.
-_DEFAULT_PROTECTED_FILES = ["AGENTS.md", "SOUL.md", "IDENTITY.md"]
+_DEFAULT_PROTECTED_FILES = ["AGENTS.md"]
 # Files that require explicit human confirmation before writing.
-_DEFAULT_REQUIRE_CONFIRMATION = ["USER.md", "skills/*/SKILL.md"]
+_DEFAULT_REQUIRE_CONFIRMATION = ["skills/*/SKILL.md"]
 
 
 def _check_write_policy(

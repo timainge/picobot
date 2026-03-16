@@ -29,35 +29,6 @@ async def test_edit_to_protected_file_blocked(tmp_path):
     assert (workspace / "AGENTS.md").read_text() == "original"  # unchanged
 
 
-@pytest.mark.asyncio
-async def test_write_to_soul_blocked(tmp_path):
-    from picobot.agent.tools.filesystem import WriteFileTool
-    workspace = tmp_path / "workspace"
-    workspace.mkdir()
-    tool = WriteFileTool(workspace=workspace)
-    result = await tool.execute(path="SOUL.md", content="new soul")
-    assert "Write blocked" in result
-
-
-@pytest.mark.asyncio
-async def test_write_to_identity_blocked(tmp_path):
-    from picobot.agent.tools.filesystem import WriteFileTool
-    workspace = tmp_path / "workspace"
-    workspace.mkdir()
-    tool = WriteFileTool(workspace=workspace)
-    result = await tool.execute(path="IDENTITY.md", content="new identity")
-    assert "Write blocked" in result
-
-
-@pytest.mark.asyncio
-async def test_write_to_user_md_requires_confirmation(tmp_path):
-    from picobot.agent.tools.filesystem import WriteFileTool
-    workspace = tmp_path / "workspace"
-    workspace.mkdir()
-    tool = WriteFileTool(workspace=workspace)
-    result = await tool.execute(path="USER.md", content="user content")
-    assert "requires human confirmation" in result
-
 
 @pytest.mark.asyncio
 async def test_write_to_knowledge_succeeds(tmp_path):

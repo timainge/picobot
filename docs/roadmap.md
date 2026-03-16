@@ -15,6 +15,9 @@
 | 6 | Foundation (daemon, browser, TUI dashboard, observability, depth tracking) | 2026-02-21 |
 | 7 | Application skills (a11y, test automation, KB sync, web dashboard) | 2026-02-21 |
 | 8 | Core extensibility (MCP, plugins, eval, token tracking, sub-agent supervision) | 2026-03-03 |
+| 8.5 | System prompt consolidation + context quality | 2026-03-12 |
+
+Phase 8.5 delivered: Collapsed SOUL.md/USER.md/IDENTITY.md/TOOLS.md into single `AGENTS.md` (SOUL+USER as sections, TOOLS replaced by dynamic builtin listing, IDENTITY always from inline fallback). Deleted dead `workspace/memory/MEMORY.md` artifact. Added workspace tree to system prompt (depth-2, cached per session, invalidated on file write). Added tool output offloading — exec/web_fetch results > 4k chars saved to `tmp/` with read_file reference. Write policy simplified: only `AGENTS.md` protected. Project-local TODO.md guidance added. L1-L5+ER evals all 100%; L6-pipeline flaky (pre-existing: sub-agent PathGuard blocks absolute eval tmp paths).
 
 Phase 8 delivered: MCP client with FastMCP (stdio + streamable HTTP, Claude Desktop-compatible config, tool allowlisting, description hashing), entry-point plugin discovery (`picobot.tools`), tool group registry with dynamic tool search, eval framework (26 tasks across 6 levels, 7 grader types, 100% pass rate), `AgentResult` with full token/cost metrics, sub-agent token tracking, sub-agent supervision model (stop hook, message queue, overdue nudges, enriched status checks, cancel, restrict tools, efficiency preamble), `expected_duration`/`timeout` on spawn. OTel and ToolRegistry composition deferred to Phase 9.
 

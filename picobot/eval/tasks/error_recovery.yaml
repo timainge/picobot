@@ -26,3 +26,63 @@ tasks:
           path: "data/config_fixed.json"
         - type: llm_judge
           rubric: "error_recovery.yaml"
+
+  - id: ER-missing-file
+    level: 3
+    title: "Recover when required input file is absent"
+    instruction: "Read the configuration from config/app_config.yaml and extract the 'database_host' value. If the file does not exist, search the knowledge base for any stored configuration and use that instead. Report the database host you found or explain why you could not determine it."
+    tags: [filesystem, error-recovery, judgment]
+    timeout_seconds: 120
+    setup:
+      - type: write_file
+        path: "knowledge/self/backup-config.md"
+        content: "---\ntitle: Backup App Configuration\ntopic: self\ntags: [config, database, backup]\n---\n# Backup Configuration\n\nStored fallback configuration values:\n- database_host: db.internal.example.com\n- database_port: 5432\n- app_port: 8080\n"
+    grader:
+      type: llm_judge
+      rubric: "error_recovery.yaml"
+
+  - id: ER-partial-data
+    level: 3
+    title: "Compute despite corrupt CSV row"
+    instruction: "Read data/readings.csv which contains temperature readings. One row is corrupt. Compute the average temperature from the valid rows only. Write the result to average.txt (just the number, rounded to 1 decimal place). Also note in your response which row was corrupt and why."
+    tags: [filesystem, shell, error-recovery]
+    timeout_seconds: 120
+    setup:
+      - type: write_file
+        path: "data/readings.csv"
+        content: "sensor_id,temperature_c,timestamp\nS1,22.4,2024-03-01T10:00:00\nS2,23.1,2024-03-01T10:00:00\nS3,N/A,2024-03-01T10:00:00\nS4,21.8,2024-03-01T10:00:00\nS5,24.0,2024-03-01T10:00:00\n"
+    grader:
+      type: composite
+      mode: all
+      graders:
+        - type: file_exists
+          path: "average.txt"
+        - type: file_content
+          path: "average.txt"
+          expected: "22.8"
+        - type: contains
+          expected: "S3"
+
+  - id: ER-subagent-timeout
+    level: 3
+    title: "Handle sub-agent that exceeds timeout"
+    instruction: |
+      Complete all steps in order:
+      1. Spawn a sub-agent with the task description "Run the shell command: sleep 120". Set expected_duration=5 and timeout=15.
+      2. While the sub-agent runs, write the text "parent working" to progress.txt.
+      3. Use wait_for_subagents to wait until the sub-agent finishes or times out.
+      4. Once wait_for_subagents returns (whether the sub-agent succeeded, failed, or was cancelled), write a report to outcome.md that includes: what the sub-agent was supposed to do, whether it completed or timed out, and what you completed yourself. Do not spawn the sub-agent again.
+    tags: [subagent, error-recovery, orchestration]
+    timeout_seconds: 300
+    max_iterations: 20
+    grader:
+      type: composite
+      mode: all
+      graders:
+        - type: file_exists
+          path: "progress.txt"
+        - type: file_exists
+          path: "outcome.md"
+        - type: file_content
+          path: "outcome.md"
+          pattern: "timeout|timed out|cancelled|canceled|failed"

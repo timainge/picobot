@@ -233,7 +233,7 @@ class SubagentManager:
             if "web_search" in requested_extras:
                 tools.register(WebSearchTool(api_key=self.brave_api_key))
             if "web_fetch" in requested_extras:
-                tools.register(WebFetchTool())
+                tools.register(WebFetchTool(session_tmp=sub_session_tmp))
             if "tool_search" in requested_extras:
                 kb = WorkspaceIndex(workspace=self.workspace)
                 tg_registry = ToolGroupRegistry(kb, mcp_manager=self.mcp_manager)
@@ -415,10 +415,13 @@ You are a sub-agent spawned to complete a focused task. Follow these rules:
         # Core identity (workspace path, runtime info)
         parts.append(ctx._get_identity())
 
-        # Bootstrap files (AGENTS.md, SOUL.md, USER.md, TOOLS.md)
+        # Bootstrap files (AGENTS.md)
         bootstrap = ctx._load_bootstrap_files()
         if bootstrap:
             parts.append(bootstrap)
+
+        # Builtin tools summary
+        parts.append(ctx._build_builtin_tools_summary())
 
         # Knowledge base context
         kb_context = ctx.index.get_context_summary()

@@ -6,7 +6,7 @@ Research fork of HKUDS/nanobot focused on agent loop reliability and knowledge a
 
 ```
 uv pip install -e ".[dev]"   # install (use uv, not pip)
-pytest tests/ -v              # run tests (655 tests)
+pytest tests/ -v              # run tests (719 tests)
 ruff check picobot/ tests/    # lint
 ruff check --fix picobot/     # auto-fix lint issues
 picobot init                  # init config + workspace + KB
@@ -35,7 +35,7 @@ Key entry points:
 - `picobot/agent/tool_groups.py` — tool group registry (resolves schemas from MCP/entry-point/builtin)
 - `picobot/agent/mcp_bridge.py` — syncs MCP tool definitions to KB descriptors
 - `picobot/agent/tools/tool_search.py` — dynamic tool discovery and loading
-- `picobot/agent/tools/` — tool implementations (filesystem, shell, web, browser, cron, spawn, kb)
+- `picobot/agent/tools/` — tool implementations (filesystem, shell, web, browser, cron, spawn, search)
 - `picobot/cli/commands.py` — CLI entry point (typer app)
 - `picobot/config/schema.py` — Pydantic config models
 
@@ -82,9 +82,26 @@ Entry-point plugins and MCP servers are wired into the agent loop:
 - Config: `tools.mcp_servers` (Claude Desktop-compatible format), `tools.mcp_security` (allowlists, hashing, output limits), `plugins.disabled`
 - MCP disconnect happens in the `process_direct()` finally block alongside browser cleanup
 
+## System Prompt
+
+`ContextBuilder` in `context.py` assembles the system prompt in this order:
+1. Identity (inline fallback — no IDENTITY.md file)
+2. Workspace tree (depth-2 directory listing, cached per session, invalidated on file create/delete)
+3. Execution environment (OS, Python, shell, package manager)
+4. `AGENTS.md` — the single bootstrap file (merged: instructions + personality + user profile stub)
+5. Built-in tools listing (dynamic, from `_BUILTIN_TOOLS` in context.py — not a file)
+6. KB `README.md` summary
+7. Available tool groups (MCP/plugin, on-demand via `tool_search`)
+8. `TODO.md` (if non-empty)
+9. Always-loaded skills + skills summary
+
+**Workspace bootstrap files:** `AGENTS.md` is the only human-owned file (write-protected). `SOUL.md`, `USER.md`, `IDENTITY.md`, `TOOLS.md` no longer exist — content merged into `AGENTS.md` or replaced by dynamic generation.
+
+**Tool output offloading:** `exec` and `web_fetch` outputs > 4k chars are written to `tmp/` and a reference is returned instead of inlining. Prevents context blowout from large shell output or web pages.
+
 ## Knowledge Base
 
-The `kb` tool is the agent's persistent memory. No legacy `memory.py` — KB is the sole memory system.
+The `search` tool is the agent's persistent memory. No legacy `memory.py` or `kb` tool — KB is the sole memory system.
 
 - Topics: `self/` (stable/processed), `user/`, `projects/`, `domains/`, `journal/` (raw captures), `tools/` (tool group descriptors)
 - Entries use YAML frontmatter (title, topic, tags, created, updated)
@@ -133,4 +150,4 @@ When a task is well-defined (TASK files, ROADMAP items, SCRATCH.md TODOs), proce
 - `docs/architecture.md` — full module map and system design
 - `docs/features.md` — feature rationale and design decisions
 
-Phases 1-7 done. Phase 8 (plugin/MCP wiring) done. Phase 9 TODO.
+Phases 1-7 done. Phase 8 (plugin/MCP wiring) done. Phase 8.5 (system prompt consolidation) done. Phase 9 TODO.

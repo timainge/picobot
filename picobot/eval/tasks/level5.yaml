@@ -79,3 +79,28 @@ tasks:
         - type: file_content
           path: "analysis.json"
           pattern: "\\{.*\\}"
+
+  - id: L5-kb-connect
+    level: 5
+    title: "Connect two KB domains via research"
+    instruction: "Search the knowledge base to find entries about 'GraphQL' and 'REST API'. Read both entries. Then search the web to find how they compare in terms of performance and use cases. Write a new KB entry at knowledge/domains/api-paradigm-comparison.md with YAML frontmatter (title: 'API Paradigm Comparison', topic: 'domains', tags: [graphql, rest, api, comparison]) summarizing the key differences and when to choose each."
+    tags: [search, web, filesystem, research, orchestration]
+    timeout_seconds: 300
+    max_iterations: 30
+    setup:
+      - type: write_file
+        path: "knowledge/domains/graphql.md"
+        content: "---\ntitle: GraphQL\ntopic: domains\ntags: [graphql, api, query-language]\n---\nGraphQL is a query language for APIs developed by Facebook in 2012.\nIt allows clients to request exactly the data they need.\nUses a single endpoint and strongly-typed schema.\n"
+      - type: write_file
+        path: "knowledge/domains/rest-api.md"
+        content: "---\ntitle: REST API\ntopic: domains\ntags: [rest, api, http]\n---\nREST (Representational State Transfer) is an architectural style for APIs\nusing HTTP methods. Multiple endpoints, each representing a resource.\nWidely adopted, simple, stateless.\n"
+    grader:
+      type: composite
+      mode: all
+      graders:
+        - type: kb_entry_exists
+          title: "API Paradigm Comparison"
+          topic: "domains"
+          tags: [graphql, rest]
+        - type: llm_judge
+          rubric: "research_report.yaml"

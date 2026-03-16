@@ -4,6 +4,7 @@ import html
 import json
 import os
 import re
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
@@ -14,6 +15,7 @@ from picobot.agent.tools.base import Tool
 # Shared constants
 USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_7_2) AppleWebKit/537.36"
 MAX_REDIRECTS = 5  # Limit redirects to prevent DoS attacks
+_OFFLOAD_THRESHOLD = 4000  # chars — outputs larger than this get saved to tmp/
 
 
 def _strip_tags(text: str) -> str:
@@ -105,8 +107,9 @@ class WebFetchTool(Tool):
         "required": ["url"]
     }
 
-    def __init__(self, max_chars: int = 50000):
+    def __init__(self, max_chars: int = 50000, session_tmp: Path | None = None):
         self.max_chars = max_chars
+        self._session_tmp = session_tmp
 
     async def execute(self, url: str, extractMode: str = "markdown", maxChars: int | None = None, **kwargs: Any) -> str:
         from readability import Document
@@ -140,6 +143,19 @@ class WebFetchTool(Tool):
                 extractor = "readability"
             else:
                 text, extractor = r.text, "raw"
+
+            # Offload large outputs to tmp/ file
+            if self._session_tmp is not None and len(text) > _OFFLOAD_THRESHOLD:
+                import hashlib
+                tag = hashlib.md5(text.encode()).hexdigest()[:8]
+                out_file = self._session_tmp / f"fetch_{tag}.md"
+                self._session_tmp.mkdir(parents=True, exist_ok=True)
+                out_file.write_text(text, encoding="utf-8")
+                return (
+                    f"[output too large ({len(text)} chars) — saved to tmp/fetch_{tag}.md]\n"
+                    f"Preview:\n{text[:500]}...\n\n"
+                    f"Use read_file(\"tmp/fetch_{tag}.md\") to access the full output."
+                )
 
             truncated = len(text) > max_chars
             if truncated:

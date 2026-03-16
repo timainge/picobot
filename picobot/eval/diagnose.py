@@ -36,7 +36,7 @@ Categories:
 - TIMEOUT: The agent ran out of time or iterations.
 
 Fix targets should be one of:
-- "AGENTS.md", "TOOLS.md", "SOUL.md", "IDENTITY.md" — workspace guidance docs
+- "AGENTS.md" — workspace guidance (instructions, personality, user profile)
 - "tool:{name}" — a specific tool implementation (e.g. "tool:filesystem")
 - "context" — the system prompt assembly (picobot/agent/context.py)
 - "eval_task:{id}" — the eval task definition itself (only for FORMAT_MISMATCH)
@@ -48,7 +48,7 @@ Respond with ONLY valid JSON in this exact format:
     "reasoning": "Step-by-step analysis of what went wrong and why",
     "category": "TOOL_MISUSE",
     "summary": "Agent wrote to /tmp instead of workspace directory",
-    "fix_target": "TOOLS.md",
+    "fix_target": "AGENTS.md",
     "fix_suggestion": "Add rule: always use ~/workspace/ prefix for file paths"
 }
 """

@@ -528,6 +528,9 @@ class AgentLoop:
         if exec_tool is not None:
             exec_tool._shell = _shell
             exec_tool._session_tmp = _session_tmp
+        web_fetch_tool = self.tools.get("web_fetch")
+        if web_fetch_tool is not None:
+            web_fetch_tool._session_tmp = _session_tmp
 
         try:
             while iteration < self.max_iterations:
@@ -619,6 +622,7 @@ class AgentLoop:
                         # the next search() call sees up-to-date workspace content.
                         if tool_call.name in {"write_file", "edit_file"}:
                             self._index.invalidate()
+                            self.context.invalidate_workspace_tree()
 
                         # Append stuck hint to tool result (not as a separate
                         # system message, which would break the tool_calls contract)

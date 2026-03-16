@@ -71,3 +71,17 @@ tasks:
     grader:
       type: contains
       expected: "3"
+
+  - id: L1-code-execute
+    level: 1
+    title: "Write and execute Python script"
+    instruction: "Write a Python script to script.py that prints the sum of 1 through 10. Run it and report the output. Reply with just the number."
+    tags: [shell, filesystem, code]
+    grader:
+      type: composite
+      mode: all
+      graders:
+        - type: file_exists
+          path: "script.py"
+        - type: contains
+          expected: "55"

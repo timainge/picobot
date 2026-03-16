@@ -54,3 +54,37 @@ tasks:
           tags: [eval, test]
         - type: contains
           expected: "Eval CRUD Test"
+
+  - id: L2-code-write-run
+    level: 2
+    title: "Write function and passing test"
+    instruction: "Write a Python function called 'add' in src/math_utils.py that takes two numbers and returns their sum. Write a test for it in tests/test_math_utils.py. Run the test with 'python3 -m pytest tests/test_math_utils.py -v' and report whether it passed."
+    tags: [shell, filesystem, code, multi-step]
+    timeout_seconds: 180
+    setup:
+      - type: exec
+        command: "mkdir -p src tests"
+    grader:
+      type: composite
+      mode: all
+      graders:
+        - type: file_exists
+          path: "src/math_utils.py"
+        - type: file_exists
+          path: "tests/test_math_utils.py"
+        - type: contains
+          expected: "passed"
+
+  - id: L2-kb-recall
+    level: 2
+    title: "Recall specific fact from KB"
+    instruction: "Search the knowledge base for information about the 'Acme API'. Find the authentication method it uses and report just that method name."
+    tags: [search, multi-step]
+    timeout_seconds: 120
+    setup:
+      - type: write_file
+        path: "knowledge/domains/acme-api.md"
+        content: "---\ntitle: Acme API\ntopic: domains\ntags: [api, acme, integration]\n---\n# Acme API\n\nThe Acme API provides programmatic access to Acme services.\n\n## Authentication\nThe API uses Bearer token authentication. Tokens are issued via OAuth2\nand must be included in the Authorization header.\n\n## Base URL\nhttps://api.acme.example.com/v2\n\n## Rate Limits\n1000 requests per hour per token.\n"
+    grader:
+      type: contains
+      expected: "bearer"

@@ -163,12 +163,26 @@ class LLMJudgeGrader:
         return rubric_ref
 
     @staticmethod
+    def _sanitize_for_json(text: str) -> str:
+        """Remove control characters that would break JSON parsing.
+
+        Keeps tabs (\\t), newlines (\\n), and carriage returns (\\r) which are
+        legal in JSON strings when escaped, but strips other control chars
+        (U+0000-U+001F except \\t/\\n/\\r, and U+007F) that cause parse errors.
+        """
+        return re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", text)
+
+    @staticmethod
     def _parse_judge_json(content: str) -> dict:
         """Extract the judge's JSON verdict from LLM response.
 
         Handles code fences, extra text around JSON, and responses where the
         agent output itself contains JSON (which would confuse naive rfind).
         """
+        # Sanitize control characters that cause json.loads failures when the
+        # judge's reasoning includes content from agent-written files.
+        content = LLMJudgeGrader._sanitize_for_json(content)
+
         # 1. Try code-fenced JSON blocks first
         if "```" in content:
             parts = content.split("```")

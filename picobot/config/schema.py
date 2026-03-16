@@ -144,10 +144,10 @@ class BudgetSandboxConfig(BaseModel):
 class WritePolicyConfig(BaseModel):
     """Write policy configuration."""
     protected_files: list[str] = Field(default_factory=lambda: [
-        "AGENTS.md", "SOUL.md", "IDENTITY.md"
+        "AGENTS.md"
     ])
     require_confirmation: list[str] = Field(default_factory=lambda: [
-        "USER.md", "skills/*/SKILL.md"
+        "skills/*/SKILL.md"
     ])
 
 

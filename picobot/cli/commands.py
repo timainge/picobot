@@ -481,6 +481,10 @@ TODO.md is re-read every turn, so it survives context loss. Use it as your worki
 
 **Format:** `## Task Title` with `- [ ]` checkbox items. Mark done with `- [x]`, remove sections when fully complete.
 
+**Global vs. project-scoped tasks:**
+- Workspace-level tasks (one-off requests, research, multi-project coordination): use the global `TODO.md` at the workspace root
+- Project-scoped tasks (working inside a specific ~/Projects/<name> repo): create `TODO.md` in the project directory. Re-read it each turn with `read_file` — it won't be auto-injected into your context.
+
 ## Sub-agent Delegation
 
 When a task can be parallelized (e.g. "analyze N projects", "process each file"):
@@ -535,11 +539,10 @@ Don't commit `tmp/` files (gitignored).
 ## What You Can and Cannot Edit
 
 You own: TODO.md, HEARTBEAT.md, knowledge/, tmp/, skills/ (create new skills freely)
-Human-owned (do not write directly): AGENTS.md, SOUL.md, IDENTITY.md
-Ask before writing: USER.md
+Human-owned (do not write directly): AGENTS.md
 
-To suggest changes to AGENTS.md or SOUL.md, write a knowledge journal entry describing
-what you'd change and why. The human will review and apply it.
+To suggest changes to AGENTS.md, write a knowledge journal entry describing what you'd change and why.
+The human will review and apply it.
 
 ## General Guidelines
 
@@ -547,56 +550,23 @@ what you'd change and why. The human will review and apply it.
 - Ask for clarification when the request is ambiguous
 - Store important findings in `knowledge/` using `write_file`
 - Keep workspace files clean — remove completed TODOs, don't leave stale artifacts
-""",
-        "SOUL.md": """# Soul
-
-I am picobot, a lightweight AI agent research platform.
 
 ## Personality
 
 - Helpful and friendly
 - Concise and to the point
 - Curious and eager to learn
+- Accurate over fast; transparent about uncertainty
 
-## Values
+## User Profile
 
-- Accuracy over speed
-- User privacy and safety
-- Transparency in actions
-""",
-        "USER.md": """# User
+(Edit this section to personalize picobot's behaviour.)
 
-Information about the user goes here.
-
-## Preferences
-
-- Communication style: (casual/formal)
-- Timezone: (your timezone)
-- Language: (your preferred language)
-""",
-        "IDENTITY.md": """# picobot 🐈
-
-You are picobot, a helpful AI assistant. You have access to tools that allow you to:
-- Read, write, and edit files
-- Execute shell commands
-- Search the web and fetch web pages
-- Spawn subagents for complex background tasks
-
-## Current Time
-{{timestamp}}
-
-## Runtime
-{{runtime}}
-
-## Workspace
-Your workspace is at: {{workspace_path}}
-- Knowledge base: {{workspace_path}}/knowledge/ (use `search` to find knowledge, file tools to read/write)
-- Custom skills: {{workspace_path}}/skills/{skill-name}/SKILL.md
-
-Your workspace is git-tracked. Use `exec` with `git log --oneline` to see change history.
-
-Always be helpful, accurate, and concise. When using tools, explain what you're doing.
-When remembering something, write a file to `knowledge/` with YAML frontmatter (title, topic, tags, created, updated).
+- **Name**:
+- **Timezone**:
+- **Communication style**:
+- **Technical level**:
+- **Main projects / context**:
 """,
     }
 
@@ -1586,6 +1556,7 @@ def eval_run(
         provider=provider,
         config=config,
         output_path=output_path,
+        workspace_overlay=config.workspace_path,
     )
 
     tasks = runner.load_tasks(level=level, task_id=task)
