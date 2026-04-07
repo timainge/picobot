@@ -1,0 +1,61 @@
+site_name: picobot
+site_url: https://timainge.github.io/picobot/
+site_description: Agent loop reliability and knowledge architecture
+repo_url: https://github.com/timainge/picobot
+repo_name: timainge/picobot
+
+docs_dir: docs
+site_dir: site
+
+theme:
+  name: shadcn
+  custom_dir: docs/overrides
+  topbar_sections: true
+
+plugins:
+  - search
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - toc:
+      permalink: true
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.details
+  - pymdownx.inlinehilite
+
+extra_css:
+  - css/custom.css
+
+extra_javascript:
+  - js/theme-toggle.js
+  - js/mermaid-init.js
+
+nav:
+  - Home: index.md
+  - Getting Started: getting-started.md
+  - Architecture: architecture.md
+  - Agent:
+      - Tools: tools.md
+      - Sub-agents: sub-agents.md
+      - Sub-agents Guide: sub-agents-guide.md
+      - Knowledge Base: knowledge-base.md
+      - Skills: skills.md
+      - Token Budgets: token-budgets.md
+      - Workspace: workspace.md
+  - Reference:
+      - Configuration: configuration.md
+      - Scheduling: scheduling.md
+      - Dashboards: dashboards.md
+      - JSON Channel: json-channel.md
+  - Roadmap: roadmap.md
+  - Disclaimer: disclaimer.md
