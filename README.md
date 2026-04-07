@@ -1,5 +1,7 @@
 # picobot
 
+**[timainge.github.io/picobot](https://timainge.github.io/picobot/)**
+
 A lightweight AI agent research platform, forked from [HKUDS/nanobot](https://github.com/HKUDS/nanobot).
 
 Focused on agent loop reliability, progressive knowledge management, and self-improvement capabilities. Small enough to understand (~6k lines), modify, and experiment with.
