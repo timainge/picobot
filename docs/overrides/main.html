@@ -61,10 +61,10 @@
     <div id="inner-body" class="bg-background relative z-10 flex min-h-svh flex-col">
         {% include "templates/header.html" %}
 
-        <div class="experimental-banner">
-            <span class="experimental-pill">Experimental</span> Research fork — APIs and behaviour may change without notice.
-            <a href="{{ 'disclaimer/' | url }}">Read disclaimer &rarr;</a>
+        <div class="beta-banner">
+            <span class="beta-pill">Experimental</span> Research fork — APIs and behaviour may change without notice. <a href="{{ 'disclaimer/' | url }}">Read disclaimer &rarr;</a>
         </div>
+        <script>!function(){var b=document.querySelector('.beta-banner'),h=b&&b.previousElementSibling;if(h&&h.tagName==='HEADER')h.parentNode.insertBefore(b,h)}()</script>
 
         <main class="flex flex-1 flex-col">
             <div class="container-wrapper flex flex-1 flex-col px-2">
